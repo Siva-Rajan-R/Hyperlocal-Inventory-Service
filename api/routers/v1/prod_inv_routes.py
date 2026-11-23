@@ -1,4 +1,4 @@
-from fastapi import APIRouter,Depends,Query,HTTPException,UploadFile,File,Form
+from fastapi import APIRouter,Depends,Query,HTTPException,UploadFile,File,Form,Response
 from schemas.v1.prod_inv_schemas.request_schemas import CreateProdInvSchema,UpdateProdInvSchema,DeleteProdInvSchema,UpdateAllProdInvSchema
 from schemas.v1.inventory_schemas.request_schemas import ReserveInventorySchema,ReleaseInventorySchema,CommitInventorySchema,ReleaseItemInventorySchema
 from infras.primary_db.repos.inventory_repo import InventoryRepo
@@ -400,3 +400,135 @@ async def consume_serials(
         "detail": {"status_code": 200, "success": True, "msg": "Serial numbers consumed successfully"},
         "assigned_items": assigned_items,
     }
+
+
+# --- Export Routes ---
+from schemas.v1.export_schemas import ExportDataRequestSchema
+import json, os, uuid, asyncio
+from datetime import datetime, timezone
+import redis.asyncio as aioredis
+
+REDIS_URL = os.getenv("PLATFORM_REDIS_URL") or "redis://localhost:6379"
+
+@router.post('/export')
+async def export_products(data: ExportDataRequestSchema):
+    job_id = str(uuid.uuid4())
+    payload = data.model_dump()
+    payload["job_id"] = job_id
+    
+    try:
+        redis_client = aioredis.Redis.from_url(REDIS_URL, decode_responses=True)
+        await redis_client.set(
+            f"EXPORT_JOB:{job_id}",
+            json.dumps({
+                "job_id": job_id,
+                "entity": "PRODUCT",
+                "status": "QUEUED",
+                "params": payload,
+                "created_at": datetime.now(timezone.utc).isoformat()
+            }),
+            ex=86400
+        )
+        await redis_client.aclose()
+    except Exception as e:
+        ic(f"Redis queue error: {e}")
+
+    try:
+        from background_worker import export_products_task
+        asyncio.create_task(export_products_task(None, payload))
+    except Exception:
+        try:
+            from infras.primary_db.services.product_export_service import process_product_export
+            asyncio.create_task(process_product_export(payload))
+        except Exception as e:
+            ic(f"Failed to start async export task: {e}")
+    
+    return SuccessResponseTypDict(
+        detail=BaseResponseTypDict(
+            msg="Product export job scheduled successfully in the background",
+            status_code=202,
+            success=True
+        ),
+        data={
+            "job_id": job_id,
+            "entity": "PRODUCT",
+            "status": "QUEUED"
+        }
+    )
+
+@router.get('/export/status/{job_id}')
+async def get_product_export_status(job_id: str):
+    try:
+        redis_client = aioredis.Redis.from_url(REDIS_URL, decode_responses=True)
+        raw = await redis_client.get(f"EXPORT_JOB:{job_id}")
+        await redis_client.aclose()
+        if not raw:
+            raise HTTPException(status_code=404, detail="Export job not found")
+        job_data = json.loads(raw)
+        return SuccessResponseTypDict(
+            detail=BaseResponseTypDict(
+                msg="Export status fetched successfully",
+                status_code=200,
+                success=True
+            ),
+            data=job_data
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post('/export/download')
+async def download_product_export(data: ExportDataRequestSchema):
+    from infras.primary_db.services.product_export_service import generate_product_export_file
+    payload = data.model_dump()
+    file_bytes, file_name, content_type, total_count = await generate_product_export_file(payload)
+    
+    return Response(
+        content=file_bytes,
+        media_type=content_type,
+        headers={
+            "Content-Disposition": f"attachment; filename={file_name}",
+            "Access-Control-Expose-Headers": "Content-Disposition",
+            "X-Total-Count": str(total_count)
+        }
+    )
+
+@router.get('/export/download/{shop_id}')
+async def download_product_export_get(
+    shop_id: str,
+    format: str = Query("xlsx"),
+    q: Optional[str] = Query(None),
+    category_id: Optional[str] = Query(None),
+    unit_id: Optional[str] = Query(None),
+    stock_status: Optional[str] = Query(None),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    from_record: int = Query(1),
+    to_record: int = Query(5000)
+):
+    from infras.primary_db.services.product_export_service import generate_product_export_file
+    payload = {
+        "shop_id": shop_id,
+        "format": format,
+        "query": q,
+        "category_id": category_id,
+        "unit_id": unit_id,
+        "stock_status": stock_status,
+        "from_date": from_date,
+        "to_date": to_date,
+        "from_record": from_record,
+        "to_record": to_record
+    }
+    file_bytes, file_name, content_type, total_count = await generate_product_export_file(payload)
+    
+    return Response(
+        content=file_bytes,
+        media_type=content_type,
+        headers={
+            "Content-Disposition": f"attachment; filename={file_name}",
+            "Access-Control-Expose-Headers": "Content-Disposition",
+            "X-Total-Count": str(total_count)
+        }
+    )
+

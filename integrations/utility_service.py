@@ -116,3 +116,28 @@ async def delete_assets(urls:list[str]):
         ic(f"Error fetching product ui id: {e}")
     return {}
 
+
+async def upload_export_file(file_bytes: bytes, filename: str, content_type: str) -> str:
+    try:
+        multipart_files = [
+            ("files", (filename, file_bytes, content_type))
+        ]
+        async with httpx.AsyncClient(timeout=90) as client:
+            response = await client.post(
+                f"{BASE_URL}/upload/assets",
+                files=multipart_files,
+            )
+            if response.status_code == 200:
+                res_data = response.json()
+                if isinstance(res_data, dict) and "data" in res_data:
+                    urls = res_data["data"]
+                    if isinstance(urls, list) and len(urls) > 0:
+                        return urls[0]
+                    return str(urls)
+                elif isinstance(res_data, list) and len(res_data) > 0:
+                    return res_data[0]
+    except Exception as e:
+        ic(f"Error uploading export file: {e}")
+    return ""
+
+
