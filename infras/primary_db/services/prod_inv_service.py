@@ -2,6 +2,8 @@ from core.utils.user_context import get_activity_log_user_info
 from models.repo_models.base_repo_model import BaseRepoModel
 import asyncio
 import re
+import json
+from fastapi import HTTPException
 from models.service_models.base_service_model import BaseServiceModel
 from ..models.inventory_model import InventoryPricings,InventoryStocks,InventoryStoragelocations,InventoryReorderPoint
 from ..models.product_model import ProductBatches,Products,ProductSerialNumbers,ProductVariants
@@ -65,6 +67,78 @@ def is_same_batch(b1, b2) -> bool:
 
     if not s_b1_id and not s_b2_id and not s_b1_name and not s_b2_name:
         return True
+
+    return False
+
+def _has_product_image(prod_data: dict, incoming_data: Any) -> bool:
+    def _is_valid_image(val) -> bool:
+        if not val:
+            return False
+        if isinstance(val, list):
+            return any(_is_valid_image(item) for item in val)
+        if not isinstance(val, str):
+            return False
+        clean = val.strip().lower()
+        if not clean or "placehold.co" in clean or "placeholder" in clean:
+            return False
+        if clean.startswith("[") and clean.endswith("]"):
+            try:
+                parsed = json.loads(val)
+                if isinstance(parsed, list):
+                    return any(_is_valid_image(item) for item in parsed)
+            except Exception:
+                pass
+        return True
+
+    # 1. Check incoming data
+    incoming_sources = []
+    if isinstance(incoming_data, dict):
+        incoming_sources.extend([
+            incoming_data.get("image_url"),
+            incoming_data.get("images"),
+            incoming_data.get("image_urls"),
+            incoming_data.get("banner_url"),
+        ])
+        if isinstance(incoming_data.get("custom_fields"), dict):
+            cf = incoming_data["custom_fields"]
+            incoming_sources.extend([cf.get("images"), cf.get("image_urls"), cf.get("image_url"), cf.get("banner_url"), cf.get("image")])
+        if isinstance(incoming_data.get("additional_infos"), dict):
+            ai = incoming_data["additional_infos"]
+            incoming_sources.extend([ai.get("images"), ai.get("image_urls"), ai.get("image_url"), ai.get("banner_url"), ai.get("image")])
+    else:
+        if hasattr(incoming_data, "image_url") and getattr(incoming_data, "image_url"):
+            incoming_sources.append(getattr(incoming_data, "image_url"))
+        if hasattr(incoming_data, "images") and getattr(incoming_data, "images"):
+            incoming_sources.append(getattr(incoming_data, "images"))
+        if hasattr(incoming_data, "custom_fields") and isinstance(getattr(incoming_data, "custom_fields"), dict):
+            cf = getattr(incoming_data, "custom_fields")
+            incoming_sources.extend([cf.get("images"), cf.get("image_urls"), cf.get("image_url"), cf.get("banner_url"), cf.get("image")])
+        if hasattr(incoming_data, "additional_infos") and isinstance(getattr(incoming_data, "additional_infos"), dict):
+            ai = getattr(incoming_data, "additional_infos")
+            incoming_sources.extend([ai.get("images"), ai.get("image_urls"), ai.get("image_url"), ai.get("banner_url"), ai.get("image")])
+
+    for src in incoming_sources:
+        if _is_valid_image(src):
+            return True
+
+    # 2. Check existing product data from DB
+    if isinstance(prod_data, dict):
+        existing_sources = [
+            prod_data.get("image_url"),
+            prod_data.get("images"),
+            prod_data.get("image_urls"),
+            prod_data.get("banner_url"),
+        ]
+        if isinstance(prod_data.get("additional_infos"), dict):
+            ai = prod_data["additional_infos"]
+            existing_sources.extend([ai.get("images"), ai.get("image_urls"), ai.get("image_url"), ai.get("banner_url"), ai.get("image")])
+        if isinstance(prod_data.get("custom_fields"), dict):
+            cf = prod_data["custom_fields"]
+            existing_sources.extend([cf.get("images"), cf.get("image_urls"), cf.get("image_url"), cf.get("banner_url"), cf.get("image")])
+
+        for src in existing_sources:
+            if _is_valid_image(src):
+                return True
 
     return False
 
@@ -217,6 +291,16 @@ class ProductInventoryService:
                         elif data.discount_percent is not None:
                             var_pricing_add["discount_percent"] = data.discount_percent
 
+                        if getattr(variant, "discount_type", None) is not None:
+                            var_pricing_add["discount_type"] = variant.discount_type
+                        elif getattr(data, "discount_type", None) is not None:
+                            var_pricing_add["discount_type"] = data.discount_type
+
+                        if getattr(variant, "discount_amount", None) is not None:
+                            var_pricing_add["discount_amount"] = variant.discount_amount
+                        elif getattr(data, "discount_amount", None) is not None:
+                            var_pricing_add["discount_amount"] = data.discount_amount
+
                         if variant.offer_valid_until is not None:
                             var_pricing_add["offer_valid_until"] = str(variant.offer_valid_until) if variant.offer_valid_until else None
                         elif data.offer_valid_until is not None:
@@ -279,12 +363,16 @@ class ProductInventoryService:
                 buy_price = data.buy_price or 0.0
                 sell_price = data.sell_price or 0.0
 
-                if data.buy_price is not None or data.sell_price is not None or data.mrp is not None:
+                if data.buy_price is not None or data.sell_price is not None or data.mrp is not None or getattr(data, "discount_amount", None) is not None:
                     pricing_additional_infos = {}
                     if data.mrp is not None:
                         pricing_additional_infos["mrp"] = data.mrp
                     if data.discount_percent is not None:
                         pricing_additional_infos["discount_percent"] = data.discount_percent
+                    if getattr(data, "discount_type", None) is not None:
+                        pricing_additional_infos["discount_type"] = data.discount_type
+                    if getattr(data, "discount_amount", None) is not None:
+                        pricing_additional_infos["discount_amount"] = data.discount_amount
                     if data.offer_valid_until is not None:
                         pricing_additional_infos["offer_valid_until"] = str(data.offer_valid_until) if data.offer_valid_until else None
 
@@ -338,10 +426,25 @@ class ProductInventoryService:
                 ui_id = f"PRD-{count + 1:05d}"
             ic(ui_id)
             cf_data = data.custom_fields or {}
+            if not isinstance(cf_data, dict):
+                cf_data = {}
+            else:
+                cf_data = dict(cf_data)
+            if data.additional_infos and isinstance(data.additional_infos, dict):
+                cf_data.update(data.additional_infos)
+            add_details = getattr(data, "additional_details", None)
+            if add_details is None and data.additional_infos and isinstance(data.additional_infos, dict):
+                add_details = data.additional_infos.get("additional_details")
+            if add_details is not None:
+                cf_data["additional_details"] = add_details
             if data.mrp is not None:
                 cf_data["mrp"] = data.mrp
             if data.discount_percent is not None:
                 cf_data["discount_percent"] = data.discount_percent
+            if getattr(data, "discount_type", None) is not None:
+                cf_data["discount_type"] = data.discount_type
+            if getattr(data, "discount_amount", None) is not None:
+                cf_data["discount_amount"] = data.discount_amount
             if data.offer_valid_until is not None:
                 cf_data["offer_valid_until"] = str(data.offer_valid_until) if data.offer_valid_until else None
 
@@ -406,7 +509,7 @@ class ProductInventoryService:
                 barcode=product_barcode,
                 brand=data.brand or None,
                 additional_infos=cf_data,
-                **data.model_dump(exclude=["is_initial_stock","stocks","variant_types","variant_infos","storage_location","buy_price","sell_price","sku","barcode","online_sell_price","online_reorder_point","brand","custom_fields","additional_infos","is_active","return_policy","mrp","discount_percent","offer_valid_until","batches","batch_infos","serial_numbers","serialno_infos"])
+                **data.model_dump(exclude=["is_initial_stock","stocks","variant_types","variant_infos","storage_location","buy_price","sell_price","sku","barcode","online_sell_price","online_reorder_point","brand","custom_fields","additional_infos","is_active","return_policy","mrp","discount_percent","discount_type","discount_amount","offer_valid_until","batches","batch_infos","serial_numbers","serialno_infos"])
             )
 
             product_repo_obj=ProductRepo(session=self.session)
@@ -864,6 +967,10 @@ class ProductInventoryService:
                         cf_data["mrp"] = item.mrp
                     if item.discount_percent is not None:
                         cf_data["discount_percent"] = item.discount_percent
+                    if getattr(item, "discount_type", None) is not None:
+                        cf_data["discount_type"] = item.discount_type
+                    if getattr(item, "discount_amount", None) is not None:
+                        cf_data["discount_amount"] = item.discount_amount
                     if item.offer_valid_until is not None:
                         cf_data["offer_valid_until"] = str(item.offer_valid_until) if item.offer_valid_until else None
 
@@ -930,6 +1037,10 @@ class ProductInventoryService:
                         pricing_additional["mrp"] = item.mrp
                     if item.discount_percent is not None:
                         pricing_additional["discount_percent"] = item.discount_percent
+                    if getattr(item, "discount_type", None) is not None:
+                        pricing_additional["discount_type"] = item.discount_type
+                    if getattr(item, "discount_amount", None) is not None:
+                        pricing_additional["discount_amount"] = item.discount_amount
                     if item.offer_valid_until is not None:
                         pricing_additional["offer_valid_until"] = str(item.offer_valid_until) if item.offer_valid_until else None
 
@@ -1106,8 +1217,30 @@ class ProductInventoryService:
 
             update_fields = {}
             sent_fields = data.model_dump(exclude_unset=True)
+
+            if sent_fields.get("visible_online") is True or data.visible_online is True:
+                if not _has_product_image(prod_get_res, data):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Product must have at least 1 image to be enabled for online store"
+                    )
             
-            for field in ["name", "description", "category_id", "unit_id", "gst", "sku", "barcode", "brand", "visible_online", "have_tracking", "type_infos", "is_active"]:
+            if "images" in sent_fields and sent_fields["images"] is not None and "image_url" not in sent_fields:
+                sent_fields["image_url"] = sent_fields["images"]
+
+            if "image_url" in sent_fields and sent_fields["image_url"] is not None:
+                img_val = sent_fields["image_url"]
+                if isinstance(img_val, str):
+                    try:
+                        parsed = json.loads(img_val)
+                        img_val = parsed if isinstance(parsed, list) else [img_val]
+                    except Exception:
+                        img_val = [img_val]
+                elif not isinstance(img_val, list):
+                    img_val = [str(img_val)]
+                sent_fields["image_url"] = img_val
+
+            for field in ["name", "description", "category_id", "unit_id", "gst", "sku", "barcode", "brand", "visible_online", "have_tracking", "type_infos", "is_active", "image_url"]:
                 if field in sent_fields and sent_fields[field] is not None:
                     if field == "name" and sent_fields["name"]:
                         name_stmt = select(Products.name).where(Products.shop_id == data.shop_id, Products.id != data.id)
@@ -1233,6 +1366,16 @@ class ProductInventoryService:
                             var_pricing_add["discount_percent"] = variant.discount_percent
                         elif data.discount_percent is not None:
                             var_pricing_add["discount_percent"] = data.discount_percent
+
+                        if getattr(variant, "discount_type", None) is not None:
+                            var_pricing_add["discount_type"] = variant.discount_type
+                        elif getattr(data, "discount_type", None) is not None:
+                            var_pricing_add["discount_type"] = data.discount_type
+
+                        if getattr(variant, "discount_amount", None) is not None:
+                            var_pricing_add["discount_amount"] = variant.discount_amount
+                        elif getattr(data, "discount_amount", None) is not None:
+                            var_pricing_add["discount_amount"] = data.discount_amount
                         if variant.offer_valid_until is not None:
                             var_pricing_add["offer_valid_until"] = str(variant.offer_valid_until) if variant.offer_valid_until else None
                         elif data.offer_valid_until is not None:
@@ -1248,6 +1391,8 @@ class ProductInventoryService:
                             additional_infos=var_pricing_add or None,
                             mrp=var_pricing_add.get("mrp"),
                             discount_percent=var_pricing_add.get("discount_percent"),
+                            discount_type=var_pricing_add.get("discount_type"),
+                            discount_amount=var_pricing_add.get("discount_amount"),
                             offer_valid_until=var_pricing_add.get("offer_valid_until"),
                             batch_id=None
                         ))
@@ -1277,6 +1422,10 @@ class ProductInventoryService:
                 base_pricing_add["mrp"] = data.mrp
             if data.discount_percent is not None:
                 base_pricing_add["discount_percent"] = data.discount_percent
+            if getattr(data, "discount_type", None) is not None:
+                base_pricing_add["discount_type"] = data.discount_type
+            if getattr(data, "discount_amount", None) is not None:
+                base_pricing_add["discount_amount"] = data.discount_amount
             if data.offer_valid_until is not None:
                 base_pricing_add["offer_valid_until"] = str(data.offer_valid_until) if data.offer_valid_until else None
 
@@ -1292,6 +1441,8 @@ class ProductInventoryService:
                     additional_infos=base_pricing_add or None,
                     mrp=base_pricing_add.get("mrp"),
                     discount_percent=base_pricing_add.get("discount_percent"),
+                    discount_type=base_pricing_add.get("discount_type"),
+                    discount_amount=base_pricing_add.get("discount_amount"),
                     offer_valid_until=base_pricing_add.get("offer_valid_until")
                 ))
             
@@ -1322,6 +1473,14 @@ class ProductInventoryService:
                 existing_cf = dict(existing_cf)
             if data.custom_fields and isinstance(data.custom_fields, dict):
                 existing_cf.update(data.custom_fields)
+            if data.additional_infos and isinstance(data.additional_infos, dict):
+                existing_cf.update(data.additional_infos)
+
+            add_details = getattr(data, "additional_details", None)
+            if add_details is None and data.additional_infos and isinstance(data.additional_infos, dict):
+                add_details = data.additional_infos.get("additional_details")
+            if add_details is not None:
+                existing_cf["additional_details"] = add_details
 
             if data.sell_price is not None:
                 existing_cf["sell_price"] = data.sell_price
@@ -1329,10 +1488,18 @@ class ProductInventoryService:
                 existing_cf["buy_price"] = data.buy_price
             if data.online_sell_price is not None:
                 existing_cf["online_sell_price"] = data.online_sell_price
+            elif prod_get_res.get("online_sell_price") is not None:
+                existing_cf["online_sell_price"] = prod_get_res.get("online_sell_price")
+            elif prod_get_res.get("pricing_infos", {}).get("online_sell_price") is not None:
+                existing_cf["online_sell_price"] = prod_get_res.get("pricing_infos", {}).get("online_sell_price")
             if data.mrp is not None:
                 existing_cf["mrp"] = data.mrp
             if data.discount_percent is not None:
                 existing_cf["discount_percent"] = data.discount_percent
+            if getattr(data, "discount_type", None) is not None:
+                existing_cf["discount_type"] = data.discount_type
+            if getattr(data, "discount_amount", None) is not None:
+                existing_cf["discount_amount"] = data.discount_amount
             if data.offer_valid_until is not None:
                 existing_cf["offer_valid_until"] = str(data.offer_valid_until) if data.offer_valid_until else None
 
@@ -1344,8 +1511,10 @@ class ProductInventoryService:
             if ret_pol is not None:
                 existing_cf["return_policy"] = ret_pol
                 existing_cf.pop("refund_policy", None)
+            elif prod_get_res.get("additional_infos", {}).get("return_policy"):
+                existing_cf["return_policy"] = prod_get_res.get("additional_infos", {}).get("return_policy")
 
-            if v_types or (data.custom_fields and isinstance(data.custom_fields, dict)) or ret_pol is not None or data.mrp is not None or data.discount_percent is not None or data.offer_valid_until is not None or data.sell_price is not None or data.buy_price is not None:
+            if v_types or (data.custom_fields and isinstance(data.custom_fields, dict)) or (data.additional_infos and isinstance(data.additional_infos, dict)) or getattr(data, "additional_details", None) is not None or ret_pol is not None or data.mrp is not None or data.discount_percent is not None or getattr(data, "discount_type", None) is not None or getattr(data, "discount_amount", None) is not None or data.offer_valid_until is not None or data.sell_price is not None or data.buy_price is not None:
                 update_fields["additional_infos"] = existing_cf
 
             if update_fields:
@@ -1471,7 +1640,7 @@ class ProductInventoryService:
                     "opening_stock", "images", "supplier", "hsn", "low_stock_alert",
                     "variant_attribute_map", "serial_numbers", "batch_info", "values", "gst",
                     "have_tracking", "type_infos", "visible_online", "stocks", "cost_to_make",
-                    "discount_amount"
+                    "discount_amount", "discount_type"
                 }
 
                 # Load defined custom fields for name resolution
@@ -2570,6 +2739,7 @@ class ProductInventoryService:
 
                     # Financial Pricing Setup
                     if inc_buy_price and inc_sell_price:
+                        inc_online_sell_price = inc_item.get('online_sell_price')
                         if is_pricing_exists:
                             pricing_toupdate.append(
                                 UpdateInventoryPricingDbSchema(
@@ -2579,7 +2749,7 @@ class ProductInventoryService:
                                     batch_id=inc_batch_id,
                                     buy_price=inc_buy_price,
                                     sell_price=inc_sell_price,
-                                    online_sell_price=inc_sell_price
+                                    online_sell_price=inc_online_sell_price
                                 )
                             )
                         else:
@@ -2592,7 +2762,7 @@ class ProductInventoryService:
                                     batch_id=inc_batch_id,
                                     buy_price=inc_buy_price,
                                     sell_price=inc_sell_price,
-                                    online_sell_price=inc_sell_price
+                                    online_sell_price=inc_online_sell_price if inc_online_sell_price is not None else inc_sell_price
                                 )
                             )
 

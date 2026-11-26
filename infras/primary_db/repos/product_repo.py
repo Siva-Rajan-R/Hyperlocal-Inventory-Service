@@ -428,6 +428,8 @@ class ProductRepo:
                                 "online_sell_price": pricing.online_sell_price,
                                 "mrp": p_add.get("mrp") if p_add.get("mrp") is not None else add_infos.get("mrp"),
                                 "discount_percent": p_add.get("discount_percent") if p_add.get("discount_percent") is not None else (add_infos.get("discount_percent") or 0.0),
+                                "discount_type": p_add.get("discount_type") if p_add.get("discount_type") is not None else add_infos.get("discount_type"),
+                                "discount_amount": p_add.get("discount_amount") if p_add.get("discount_amount") is not None else add_infos.get("discount_amount"),
                                 "offer_valid_until": p_add.get("offer_valid_until") if p_add.get("offer_valid_until") is not None else add_infos.get("offer_valid_until"),
                             } if pricing else {},
                             "serialno_infos": sn_list
@@ -444,6 +446,8 @@ class ProductRepo:
                             "online_sell_price": base_pricing.online_sell_price,
                             "mrp": bp_add.get("mrp") if bp_add.get("mrp") is not None else add_infos.get("mrp"),
                             "discount_percent": bp_add.get("discount_percent") if bp_add.get("discount_percent") is not None else (add_infos.get("discount_percent") or 0.0),
+                            "discount_type": bp_add.get("discount_type") if bp_add.get("discount_type") is not None else add_infos.get("discount_type"),
+                            "discount_amount": bp_add.get("discount_amount") if bp_add.get("discount_amount") is not None else add_infos.get("discount_amount"),
                             "offer_valid_until": bp_add.get("offer_valid_until") if bp_add.get("offer_valid_until") is not None else add_infos.get("offer_valid_until"),
                         }
                     elif variant_infos[variant_id]["batch_infos"]:
@@ -480,6 +484,8 @@ class ProductRepo:
                             "online_sell_price": pricing.online_sell_price,
                             "mrp": p_add.get("mrp") if p_add.get("mrp") is not None else (v_add.get("mrp") if v_add.get("mrp") is not None else add_infos.get("mrp")),
                             "discount_percent": p_add.get("discount_percent") if p_add.get("discount_percent") is not None else (v_add.get("discount_percent") if v_add.get("discount_percent") is not None else (add_infos.get("discount_percent") or 0.0)),
+                            "discount_type": p_add.get("discount_type") if p_add.get("discount_type") is not None else (v_add.get("discount_type") if v_add.get("discount_type") is not None else add_infos.get("discount_type")),
+                            "discount_amount": p_add.get("discount_amount") if p_add.get("discount_amount") is not None else (v_add.get("discount_amount") if v_add.get("discount_amount") is not None else add_infos.get("discount_amount")),
                             "offer_valid_until": p_add.get("offer_valid_until") if p_add.get("offer_valid_until") is not None else (v_add.get("offer_valid_until") if v_add.get("offer_valid_until") is not None else add_infos.get("offer_valid_until")),
                         }
                     if rop:
@@ -557,6 +563,8 @@ class ProductRepo:
                             "online_sell_price": pricing.online_sell_price,
                             "mrp": p_add.get("mrp") if p_add.get("mrp") is not None else add_infos.get("mrp"),
                             "discount_percent": p_add.get("discount_percent") if p_add.get("discount_percent") is not None else (add_infos.get("discount_percent") or 0.0),
+                            "discount_type": p_add.get("discount_type") if p_add.get("discount_type") is not None else add_infos.get("discount_type"),
+                            "discount_amount": p_add.get("discount_amount") if p_add.get("discount_amount") is not None else add_infos.get("discount_amount"),
                             "offer_valid_until": p_add.get("offer_valid_until") if p_add.get("offer_valid_until") is not None else add_infos.get("offer_valid_until"),
                         } if pricing else {},
                         "serialno_infos": sn_list
@@ -573,6 +581,8 @@ class ProductRepo:
                         "online_sell_price": base_pricing.online_sell_price,
                         "mrp": bp_add.get("mrp") if bp_add.get("mrp") is not None else add_infos.get("mrp"),
                         "discount_percent": bp_add.get("discount_percent") if bp_add.get("discount_percent") is not None else (add_infos.get("discount_percent") or 0.0),
+                        "discount_type": bp_add.get("discount_type") if bp_add.get("discount_type") is not None else add_infos.get("discount_type"),
+                        "discount_amount": bp_add.get("discount_amount") if bp_add.get("discount_amount") is not None else add_infos.get("discount_amount"),
                         "offer_valid_until": bp_add.get("offer_valid_until") if bp_add.get("offer_valid_until") is not None else add_infos.get("offer_valid_until"),
                     }
                 elif batch_infos:
@@ -606,6 +616,8 @@ class ProductRepo:
                         "online_sell_price": pricing.online_sell_price,
                         "mrp": p_add.get("mrp") if p_add.get("mrp") is not None else add_infos.get("mrp"),
                         "discount_percent": p_add.get("discount_percent") if p_add.get("discount_percent") is not None else (add_infos.get("discount_percent") or 0.0),
+                        "discount_type": p_add.get("discount_type") if p_add.get("discount_type") is not None else add_infos.get("discount_type"),
+                        "discount_amount": p_add.get("discount_amount") if p_add.get("discount_amount") is not None else add_infos.get("discount_amount"),
                         "offer_valid_until": p_add.get("offer_valid_until") if p_add.get("offer_valid_until") is not None else add_infos.get("offer_valid_until"),
                     }
                 if rop:
@@ -643,12 +655,16 @@ class ProductRepo:
                 "online_sell_price": add_infos.get("online_sell_price", 0.0),
                 "mrp": add_infos.get("mrp"),
                 "discount_percent": add_infos.get("discount_percent", 0.0),
+                "discount_type": add_infos.get("discount_type"),
+                "discount_amount": add_infos.get("discount_amount"),
                 "offer_valid_until": add_infos.get("offer_valid_until"),
             }
             res_toadd["pricing_infos"] = p_info
 
         res_toadd["mrp"] = p_info.get("mrp") if p_info.get("mrp") is not None else add_infos.get("mrp")
         res_toadd["discount_percent"] = p_info.get("discount_percent") if p_info.get("discount_percent") is not None else (add_infos.get("discount_percent") or 0.0)
+        res_toadd["discount_type"] = p_info.get("discount_type") if p_info.get("discount_type") is not None else add_infos.get("discount_type")
+        res_toadd["discount_amount"] = p_info.get("discount_amount") if p_info.get("discount_amount") is not None else add_infos.get("discount_amount")
         res_toadd["offer_valid_until"] = p_info.get("offer_valid_until") if p_info.get("offer_valid_until") is not None else add_infos.get("offer_valid_until")
         res_toadd["sell_price"] = p_info.get("sell_price") if p_info.get("sell_price") is not None else add_infos.get("sell_price")
         res_toadd["buy_price"] = p_info.get("buy_price") if p_info.get("buy_price") is not None else add_infos.get("buy_price")

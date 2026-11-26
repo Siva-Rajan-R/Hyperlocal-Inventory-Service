@@ -220,6 +220,10 @@ class InventoryRepo:
                             add_infos["mrp"] = d.mrp
                         if d.discount_percent is not None:
                             add_infos["discount_percent"] = d.discount_percent
+                        if d.discount_type is not None:
+                            add_infos["discount_type"] = d.discount_type
+                        if d.discount_amount is not None:
+                            add_infos["discount_amount"] = d.discount_amount
                         if d.offer_valid_until is not None:
                             add_infos["offer_valid_until"] = str(d.offer_valid_until) if d.offer_valid_until else None
                         if add_infos:
@@ -232,6 +236,10 @@ class InventoryRepo:
                     new_add_infos["mrp"] = d.mrp
                 if d.discount_percent is not None:
                     new_add_infos["discount_percent"] = d.discount_percent
+                if d.discount_type is not None:
+                    new_add_infos["discount_type"] = d.discount_type
+                if d.discount_amount is not None:
+                    new_add_infos["discount_amount"] = d.discount_amount
                 if d.offer_valid_until is not None:
                     new_add_infos["offer_valid_until"] = str(d.offer_valid_until) if d.offer_valid_until else None
 
@@ -702,6 +710,8 @@ class InventoryRepo:
                     "order_ui_id": getattr(data, "entity_id", None),
                     "sale_ui_id": getattr(data, "entity_id", None),
                     "added_by": getattr(data, "added_by", None),
+                    "accepted_by": getattr(data, "accepted_by", None),
+                    "executed_by": getattr(data, "executed_by", None),
                     "user_id": getattr(data, "user_id", None),
                     "user_name": getattr(data, "user_name", None),
                     "user_email": getattr(data, "user_email", None),

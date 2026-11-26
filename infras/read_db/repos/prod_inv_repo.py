@@ -176,7 +176,8 @@ class ProdInvReadDbRepo:
                         .join(ProductCustomFields, ProductCustomFields.id == ProductCustomFieldsValues.field_id)
                         .where(
                             ProductCustomFieldsValues.product_id.in_(product_ids),
-                            ProductCustomFieldsValues.shop_id == shop_id
+                            ProductCustomFieldsValues.shop_id == shop_id,
+                            ProductCustomFields.visible_online == True
                         )
                     )
                     cf_rows = (await session.execute(cf_stmt)).all()

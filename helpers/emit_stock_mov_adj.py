@@ -355,6 +355,25 @@ async def emit_stock_mov_adj(session: AsyncSession, data: List[dict]) -> bool:
         'user_infos': user_info
     }
 
+    accepted_by = None
+    executed_by = None
+    for d in (data or []):
+        if isinstance(d, dict):
+            if d.get('accepted_by'):
+                accepted_by = d.get('accepted_by')
+            if d.get('executed_by'):
+                executed_by = d.get('executed_by')
+            if accepted_by or executed_by:
+                break
+    if accepted_by:
+        stock_mov_adj_data['accepted_by'] = accepted_by
+        for itm in stock_mov_adj_items:
+            itm['accepted_by'] = accepted_by
+    if executed_by:
+        stock_mov_adj_data['executed_by'] = executed_by
+        for itm in stock_mov_adj_items:
+            itm['executed_by'] = executed_by
+
     ic(stock_mov_adj_data)
 
     saga_id = generate_uuid()

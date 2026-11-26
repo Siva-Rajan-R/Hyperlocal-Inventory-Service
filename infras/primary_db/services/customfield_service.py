@@ -72,6 +72,22 @@ class CustomFieldsService:
         if not updated_id:
             raise HTTPException(status_code=500, detail="Failed to update custom field")
             
+        # If visibility or name changed, sync read DB for affected products
+        if 'visible_online' in update_data or 'label_name' in update_data:
+            try:
+                val_rows = await self.repo.get_values_by_field_id(field_id=field_id, shop_id=data.shop_id)
+                aff_pids = list({v.get("product_id") for v in val_rows if v.get("product_id")})
+                if aff_pids:
+                    from infras.read_db.repos.prod_inv_repo import ProdInvReadDbRepo
+                    await ProdInvReadDbRepo.add_updatereaddb(
+                        shop_id=data.shop_id,
+                        product_ids=aff_pids,
+                        session=self.session
+                    )
+            except Exception as sync_err:
+                from icecream import ic
+                ic("Failed to sync read db on custom field update:", sync_err)
+
         return {"success": True, "id": updated_id}
 
     async def delete_field(self, data: DeleteCustomFieldSchema) -> dict:

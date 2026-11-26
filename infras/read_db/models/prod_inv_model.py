@@ -33,8 +33,11 @@ class ProdInvReadModelPricingInfosType(BaseModel):
     id:str
     buy_price:float
     sell_price:float
+    online_sell_price:Optional[float]=None
     mrp:Optional[float]=None
     discount_percent:Optional[float]=0.0
+    discount_type:Optional[str]=None
+    discount_amount:Optional[float]=None
     offer_valid_until:Optional[Union[str, date]]=None
 
 class ProdInvReadModelStorageLocationInfosType(BaseModel):

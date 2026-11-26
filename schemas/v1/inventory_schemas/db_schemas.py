@@ -39,6 +39,8 @@ class CreateInventoryPricingDbSchema(BaseModel):
     additional_infos:Optional[dict]=None
     mrp:Optional[float]=None
     discount_percent:Optional[float]=None
+    discount_type:Optional[str]=None
+    discount_amount:Optional[float]=None
     offer_valid_until:Optional[Union[str, date]]=None
 
 class UpdateInventoryPricingDbSchema(BaseModel):
@@ -52,6 +54,8 @@ class UpdateInventoryPricingDbSchema(BaseModel):
     additional_infos:Optional[dict]=None
     mrp:Optional[float]=None
     discount_percent:Optional[float]=None
+    discount_type:Optional[str]=None
+    discount_amount:Optional[float]=None
     offer_valid_until:Optional[Union[str, date]]=None
 
 

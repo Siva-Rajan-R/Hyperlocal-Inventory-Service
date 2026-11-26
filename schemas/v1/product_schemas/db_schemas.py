@@ -1,6 +1,6 @@
 from pydantic import BaseModel
 from datetime import date
-from typing import Optional,List,Dict
+from typing import Optional,List,Dict,Union
 from core.data_formats.enums.product_enums import ProductSerialnoStatusEnums
 from .custom_types import ProductBatchExpirationInfosType,ProductTypeInfosType
 
@@ -42,6 +42,7 @@ class UpdateProductDbSchema(BaseModel):
     additional_infos:Optional[dict]=None
     gst:Optional[str]=None
     visible_online:Optional[bool]=None
+    image_url:Optional[Union[List[str], str]]=None
 
 
 class DeleteProductDbSchema(BaseModel):

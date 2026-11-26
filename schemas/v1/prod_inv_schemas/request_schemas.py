@@ -37,6 +37,8 @@ class CreateProdInvVariantType(BaseModel):
     online_sell_price:Optional[float]=None
     mrp:Optional[float]=None
     discount_percent:Optional[float]=None
+    discount_type:Optional[str]=None
+    discount_amount:Optional[float]=None
     offer_valid_until:Optional[Union[str, date]]=None
     visible_online:Optional[bool]=False
     sku: Optional[str] = None
@@ -64,6 +66,8 @@ class UpdateProdInvVariantType(BaseModel):
     online_sell_price: Optional[float] = None
     mrp: Optional[float] = None
     discount_percent: Optional[float] = None
+    discount_type: Optional[str] = None
+    discount_amount: Optional[float] = None
     offer_valid_until: Optional[Union[str, date]] = None
     storage_location: Optional[str] = None
     reorder_point: Optional[float] = None
@@ -104,11 +108,14 @@ class CreateProdInvSchema(BaseModel):
     online_sell_price:Optional[float]=None
     mrp:Optional[float]=None
     discount_percent:Optional[float]=None
+    discount_type:Optional[str]=None
+    discount_amount:Optional[float]=None
     offer_valid_until:Optional[Union[str, date]]=None
     reorder_point:Optional[float]=1
     online_reorder_point:Optional[float]=0.0
     custom_fields:Optional[dict]={}
     additional_infos:Optional[dict]=None
+    additional_details:Optional[Union[List[dict], dict]]=None
     return_policy:Optional[dict]=None
     visible_online:Optional[bool]=False
     sku: Optional[str] = None
@@ -150,15 +157,20 @@ class UpdateProdInvSchema(BaseModel):
     online_sell_price: Optional[float] = None
     mrp: Optional[float] = None
     discount_percent: Optional[float] = None
+    discount_type: Optional[str] = None
+    discount_amount: Optional[float] = None
     offer_valid_until: Optional[Union[str, date]] = None
     reorder_point: Optional[float] = None
     online_reorder_point: Optional[float] = None
     custom_fields: Optional[dict] = None
     additional_infos: Optional[dict] = None
+    additional_details: Optional[Union[List[dict], dict]] = None
     return_policy: Optional[dict] = None
     visible_online: Optional[bool] = None
     gst: Optional[str] = None
     barcode: Optional[str] = None
+    image_url: Optional[Union[List[str], str]] = None
+    images: Optional[Union[List[str], str]] = None
 
     @model_validator(mode='after')
     def validate_prices(self):
