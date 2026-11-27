@@ -306,6 +306,31 @@ class ProductInventoryService:
                         elif data.offer_valid_until is not None:
                             var_pricing_add["offer_valid_until"] = str(data.offer_valid_until) if data.offer_valid_until else None
 
+                        # Tax Inclusive Settings
+                        if getattr(variant, "buy_price_tax_inclusive", None) is not None:
+                            var_pricing_add["buy_price_tax_inclusive"] = variant.buy_price_tax_inclusive
+                        elif getattr(data, "buy_price_tax_inclusive", None) is not None:
+                            var_pricing_add["buy_price_tax_inclusive"] = data.buy_price_tax_inclusive
+                        elif isinstance(data.custom_fields, dict) and data.custom_fields.get("buy_price_tax_inclusive") is not None:
+                            var_pricing_add["buy_price_tax_inclusive"] = data.custom_fields["buy_price_tax_inclusive"]
+                        else:
+                            var_pricing_add["buy_price_tax_inclusive"] = True
+
+                        if getattr(variant, "cost_price_tax_inclusive", None) is not None:
+                            var_pricing_add["cost_price_tax_inclusive"] = variant.cost_price_tax_inclusive
+                        elif getattr(data, "cost_price_tax_inclusive", None) is not None:
+                            var_pricing_add["cost_price_tax_inclusive"] = data.cost_price_tax_inclusive
+                        elif isinstance(data.custom_fields, dict) and data.custom_fields.get("cost_price_tax_inclusive") is not None:
+                            var_pricing_add["cost_price_tax_inclusive"] = data.custom_fields["cost_price_tax_inclusive"]
+                        else:
+                            var_pricing_add["cost_price_tax_inclusive"] = True
+
+                        var_cost_type = getattr(variant, "cost_tax_type", None) or getattr(data, "cost_tax_type", None) or (data.custom_fields.get("cost_tax_type") if isinstance(data.custom_fields, dict) else None) or "inclusive"
+                        var_pricing_add["cost_tax_type"] = var_cost_type
+
+                        var_p_type = getattr(variant, "pricing_tax_type", None) or getattr(data, "pricing_tax_type", None) or (data.custom_fields.get("pricing_tax_type") if isinstance(data.custom_fields, dict) else None) or "inclusive"
+                        var_pricing_add["pricing_tax_type"] = var_p_type
+
                         inv_pricing_id = generate_uuid()
                         pricing_toadd.append(
                             InventoryPricings(
@@ -375,6 +400,27 @@ class ProductInventoryService:
                         pricing_additional_infos["discount_amount"] = data.discount_amount
                     if data.offer_valid_until is not None:
                         pricing_additional_infos["offer_valid_until"] = str(data.offer_valid_until) if data.offer_valid_until else None
+
+                    # Tax Inclusive Settings
+                    if getattr(data, "buy_price_tax_inclusive", None) is not None:
+                        pricing_additional_infos["buy_price_tax_inclusive"] = data.buy_price_tax_inclusive
+                    elif isinstance(data.custom_fields, dict) and data.custom_fields.get("buy_price_tax_inclusive") is not None:
+                        pricing_additional_infos["buy_price_tax_inclusive"] = data.custom_fields["buy_price_tax_inclusive"]
+                    else:
+                        pricing_additional_infos["buy_price_tax_inclusive"] = True
+
+                    if getattr(data, "cost_price_tax_inclusive", None) is not None:
+                        pricing_additional_infos["cost_price_tax_inclusive"] = data.cost_price_tax_inclusive
+                    elif isinstance(data.custom_fields, dict) and data.custom_fields.get("cost_price_tax_inclusive") is not None:
+                        pricing_additional_infos["cost_price_tax_inclusive"] = data.custom_fields["cost_price_tax_inclusive"]
+                    else:
+                        pricing_additional_infos["cost_price_tax_inclusive"] = True
+
+                    cost_type_val = getattr(data, "cost_tax_type", None) or (data.custom_fields.get("cost_tax_type") if isinstance(data.custom_fields, dict) else None) or "inclusive"
+                    pricing_additional_infos["cost_tax_type"] = cost_type_val
+
+                    pricing_type_val = getattr(data, "pricing_tax_type", None) or (data.custom_fields.get("pricing_tax_type") if isinstance(data.custom_fields, dict) else None) or "inclusive"
+                    pricing_additional_infos["pricing_tax_type"] = pricing_type_val
 
                     inv_pricing_id = generate_uuid()
                     pricing_toadd.append(
@@ -447,6 +493,18 @@ class ProductInventoryService:
                 cf_data["discount_amount"] = data.discount_amount
             if data.offer_valid_until is not None:
                 cf_data["offer_valid_until"] = str(data.offer_valid_until) if data.offer_valid_until else None
+
+            # Tax inclusive fields
+            for k in ["buy_price_tax_inclusive", "cost_price_tax_inclusive", "cost_tax_type", "pricing_tax_type"]:
+                val = getattr(data, k, None)
+                if val is not None:
+                    cf_data[k] = val
+                elif isinstance(data.custom_fields, dict) and data.custom_fields.get(k) is not None:
+                    cf_data[k] = data.custom_fields[k]
+                elif k in ["buy_price_tax_inclusive", "cost_price_tax_inclusive"]:
+                    cf_data.setdefault(k, True)
+                elif k in ["cost_tax_type", "pricing_tax_type"]:
+                    cf_data.setdefault(k, "inclusive")
 
             v_types = data.variant_types or (cf_data.get("variant_types") if isinstance(cf_data, dict) else None)
             if v_types:
@@ -589,6 +647,10 @@ class ProductInventoryService:
                                         'gst': data.gst or "0%",
                                         'description': data.description,
                                         'buy_price': float(b_dict.get('buy_price') or v_item.buy_price or 0.0),
+                                        'buy_price_tax_inclusive': True,
+                                        'cost_price_tax_inclusive': True,
+                                        'cost_tax_type': 'inclusive',
+                                        'pricing_tax_type': 'inclusive',
                                         'sell_price': float(b_dict.get('sell_price') or v_item.sell_price or 0.0),
                                         'online_sell_price': float(v_item.online_sell_price or 0.0),
                                         'mrp': float(b_dict.get('mrp') or getattr(v_item, 'mrp', None) or data.mrp or 0.0) if (b_dict.get('mrp') or getattr(v_item, 'mrp', None) or data.mrp) else None,
@@ -622,6 +684,10 @@ class ProductInventoryService:
                                     'gst': data.gst or "0%",
                                     'description': data.description,
                                     'buy_price': v_item.buy_price or 0.0,
+                                    'buy_price_tax_inclusive': True,
+                                    'cost_price_tax_inclusive': True,
+                                    'cost_tax_type': 'inclusive',
+                                    'pricing_tax_type': 'inclusive',
                                     'sell_price': v_item.sell_price or 0.0,
                                     'online_sell_price': v_item.online_sell_price or 0.0,
                                     'mrp': getattr(v_item, 'mrp', None) or data.mrp,
@@ -672,6 +738,10 @@ class ProductInventoryService:
                                     'gst': data.gst or "0%",
                                     'description': data.description,
                                     'buy_price': float(b_dict.get('buy_price') or data.buy_price or 0.0),
+                                    'buy_price_tax_inclusive': True,
+                                    'cost_price_tax_inclusive': True,
+                                    'cost_tax_type': 'inclusive',
+                                    'pricing_tax_type': 'inclusive',
                                     'sell_price': float(b_dict.get('sell_price') or data.sell_price or 0.0),
                                     'online_sell_price': float(data.online_sell_price or 0.0),
                                     'mrp': float(b_dict.get('mrp') or data.mrp or 0.0) if (b_dict.get('mrp') or data.mrp) else None,
@@ -712,6 +782,10 @@ class ProductInventoryService:
                                 'gst': data.gst or "0%",
                                 'description': data.description,
                                 'buy_price': data.buy_price or 0.0,
+                                'buy_price_tax_inclusive': True,
+                                'cost_price_tax_inclusive': True,
+                                'cost_tax_type': 'inclusive',
+                                'pricing_tax_type': 'inclusive',
                                 'sell_price': data.sell_price or 0.0,
                                 'online_sell_price': data.online_sell_price or 0.0,
                                 'mrp': data.mrp,
@@ -724,6 +798,7 @@ class ProductInventoryService:
 
                 if stock_update_payloads:
                     try:
+                        await self.session.flush()
                         for p in stock_update_payloads:
                             p['is_active'] = is_active
                         update_payload = [UpdateAllProdInvSchema(**payload) for payload in stock_update_payloads]
@@ -974,6 +1049,17 @@ class ProductInventoryService:
                     if item.offer_valid_until is not None:
                         cf_data["offer_valid_until"] = str(item.offer_valid_until) if item.offer_valid_until else None
 
+                    for k in ["buy_price_tax_inclusive", "cost_price_tax_inclusive", "cost_tax_type", "pricing_tax_type"]:
+                        val = getattr(item, k, None)
+                        if val is not None:
+                            cf_data[k] = val
+                        elif isinstance(item.custom_fields, dict) and item.custom_fields.get(k) is not None:
+                            cf_data[k] = item.custom_fields[k]
+                        elif k in ["buy_price_tax_inclusive", "cost_price_tax_inclusive"]:
+                            cf_data.setdefault(k, True)
+                        elif k in ["cost_tax_type", "pricing_tax_type"]:
+                            cf_data.setdefault(k, "inclusive")
+
                     # Check opening stock
                     raw_serials = getattr(item, 'serial_numbers', None) or getattr(item, 'serialno_infos', None) or (item.custom_fields.get("serial_numbers") if isinstance(item.custom_fields, dict) else None) or (item.custom_fields.get("serialno_infos") if isinstance(item.custom_fields, dict) else None) or []
                     if isinstance(raw_serials, (str, int, dict)):
@@ -1044,6 +1130,11 @@ class ProductInventoryService:
                     if item.offer_valid_until is not None:
                         pricing_additional["offer_valid_until"] = str(item.offer_valid_until) if item.offer_valid_until else None
 
+                    pricing_additional["buy_price_tax_inclusive"] = getattr(item, "buy_price_tax_inclusive", None) if getattr(item, "buy_price_tax_inclusive", None) is not None else (item.custom_fields.get("buy_price_tax_inclusive", True) if isinstance(item.custom_fields, dict) else True)
+                    pricing_additional["cost_price_tax_inclusive"] = getattr(item, "cost_price_tax_inclusive", None) if getattr(item, "cost_price_tax_inclusive", None) is not None else (item.custom_fields.get("cost_price_tax_inclusive", True) if isinstance(item.custom_fields, dict) else True)
+                    pricing_additional["cost_tax_type"] = getattr(item, "cost_tax_type", None) or (item.custom_fields.get("cost_tax_type", "inclusive") if isinstance(item.custom_fields, dict) else "inclusive")
+                    pricing_additional["pricing_tax_type"] = getattr(item, "pricing_tax_type", None) or (item.custom_fields.get("pricing_tax_type", "inclusive") if isinstance(item.custom_fields, dict) else "inclusive")
+
                     pricing_to_add.append(InventoryPricings(
                         id=generate_uuid(),
                         product_id=product_id,
@@ -1100,6 +1191,10 @@ class ProductInventoryService:
                             'gst': item.gst or "0%",
                             'description': item.description,
                             'buy_price': buy_price,
+                            'buy_price_tax_inclusive': True,
+                            'cost_price_tax_inclusive': True,
+                            'cost_tax_type': 'inclusive',
+                            'pricing_tax_type': 'inclusive',
                             'sell_price': sell_price,
                             'online_sell_price': item.online_sell_price or 0.0,
                             'mrp': item.mrp,
@@ -1380,6 +1475,31 @@ class ProductInventoryService:
                             var_pricing_add["offer_valid_until"] = str(variant.offer_valid_until) if variant.offer_valid_until else None
                         elif data.offer_valid_until is not None:
                             var_pricing_add["offer_valid_until"] = str(data.offer_valid_until) if data.offer_valid_until else None
+
+                        # Tax Inclusive Settings
+                        if getattr(variant, "buy_price_tax_inclusive", None) is not None:
+                            var_pricing_add["buy_price_tax_inclusive"] = variant.buy_price_tax_inclusive
+                        elif getattr(data, "buy_price_tax_inclusive", None) is not None:
+                            var_pricing_add["buy_price_tax_inclusive"] = data.buy_price_tax_inclusive
+                        elif isinstance(data.custom_fields, dict) and data.custom_fields.get("buy_price_tax_inclusive") is not None:
+                            var_pricing_add["buy_price_tax_inclusive"] = data.custom_fields["buy_price_tax_inclusive"]
+                        else:
+                            var_pricing_add["buy_price_tax_inclusive"] = True
+
+                        if getattr(variant, "cost_price_tax_inclusive", None) is not None:
+                            var_pricing_add["cost_price_tax_inclusive"] = variant.cost_price_tax_inclusive
+                        elif getattr(data, "cost_price_tax_inclusive", None) is not None:
+                            var_pricing_add["cost_price_tax_inclusive"] = data.cost_price_tax_inclusive
+                        elif isinstance(data.custom_fields, dict) and data.custom_fields.get("cost_price_tax_inclusive") is not None:
+                            var_pricing_add["cost_price_tax_inclusive"] = data.custom_fields["cost_price_tax_inclusive"]
+                        else:
+                            var_pricing_add["cost_price_tax_inclusive"] = True
+
+                        var_cost_type = getattr(variant, "cost_tax_type", None) or getattr(data, "cost_tax_type", None) or (data.custom_fields.get("cost_tax_type") if isinstance(data.custom_fields, dict) else None) or "inclusive"
+                        var_pricing_add["cost_tax_type"] = var_cost_type
+
+                        var_p_type = getattr(variant, "pricing_tax_type", None) or getattr(data, "pricing_tax_type", None) or (data.custom_fields.get("pricing_tax_type") if isinstance(data.custom_fields, dict) else None) or "inclusive"
+                        var_pricing_add["pricing_tax_type"] = var_p_type
 
                         pricing_toupdate.append(UpdateInventoryPricingDbSchema(
                             shop_id=data.shop_id,
@@ -2740,6 +2860,16 @@ class ProductInventoryService:
                     # Financial Pricing Setup
                     if inc_buy_price and inc_sell_price:
                         inc_online_sell_price = inc_item.get('online_sell_price')
+                        p_inclusive = inc_item.get('buy_price_tax_inclusive') if inc_item.get('buy_price_tax_inclusive') is not None else True
+                        p_cost_inclusive = inc_item.get('cost_price_tax_inclusive') if inc_item.get('cost_price_tax_inclusive') is not None else True
+                        p_cost_type = inc_item.get('cost_tax_type') or 'inclusive'
+                        p_pricing_type = inc_item.get('pricing_tax_type') or 'inclusive'
+                        p_additional = {
+                            "buy_price_tax_inclusive": p_inclusive,
+                            "cost_price_tax_inclusive": p_cost_inclusive,
+                            "cost_tax_type": p_cost_type,
+                            "pricing_tax_type": p_pricing_type,
+                        }
                         if is_pricing_exists:
                             pricing_toupdate.append(
                                 UpdateInventoryPricingDbSchema(
@@ -2749,7 +2879,12 @@ class ProductInventoryService:
                                     batch_id=inc_batch_id,
                                     buy_price=inc_buy_price,
                                     sell_price=inc_sell_price,
-                                    online_sell_price=inc_online_sell_price
+                                    online_sell_price=inc_online_sell_price,
+                                    buy_price_tax_inclusive=p_inclusive,
+                                    cost_price_tax_inclusive=p_cost_inclusive,
+                                    cost_tax_type=p_cost_type,
+                                    pricing_tax_type=p_pricing_type,
+                                    additional_infos=p_additional
                                 )
                             )
                         else:
@@ -2762,7 +2897,8 @@ class ProductInventoryService:
                                     batch_id=inc_batch_id,
                                     buy_price=inc_buy_price,
                                     sell_price=inc_sell_price,
-                                    online_sell_price=inc_online_sell_price if inc_online_sell_price is not None else inc_sell_price
+                                    online_sell_price=inc_online_sell_price if inc_online_sell_price is not None else inc_sell_price,
+                                    additional_infos=p_additional
                                 )
                             )
 

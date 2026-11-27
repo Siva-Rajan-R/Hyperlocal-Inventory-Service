@@ -49,6 +49,10 @@ class CreateProdInvVariantType(BaseModel):
     batch_infos: Optional[Union[dict, List[dict]]] = None
     serial_numbers: Optional[List[str]] = None
     serialno_infos: Optional[List[Union[dict, str]]] = None
+    buy_price_tax_inclusive: Optional[bool] = None
+    cost_price_tax_inclusive: Optional[bool] = None
+    cost_tax_type: Optional[str] = None
+    pricing_tax_type: Optional[str] = None
 
     @model_validator(mode='after')
     def validate_prices(self):
@@ -124,6 +128,10 @@ class CreateProdInvSchema(BaseModel):
     batch_infos: Optional[Union[dict, List[dict]]] = None
     serial_numbers: Optional[List[str]] = None
     serialno_infos: Optional[List[Union[dict, str]]] = None
+    buy_price_tax_inclusive: Optional[bool] = None
+    cost_price_tax_inclusive: Optional[bool] = None
+    cost_tax_type: Optional[str] = None
+    pricing_tax_type: Optional[str] = None
     is_active: Optional[bool] = None
     is_initial_stock: Optional[bool] = False
 
@@ -171,6 +179,10 @@ class UpdateProdInvSchema(BaseModel):
     barcode: Optional[str] = None
     image_url: Optional[Union[List[str], str]] = None
     images: Optional[Union[List[str], str]] = None
+    buy_price_tax_inclusive: Optional[bool] = None
+    cost_price_tax_inclusive: Optional[bool] = None
+    cost_tax_type: Optional[str] = None
+    pricing_tax_type: Optional[str] = None
 
     @model_validator(mode='after')
     def validate_prices(self):
@@ -309,3 +321,8 @@ class UpdateAllProdInvSchema(BaseModel):
     user_role: Optional[str] = None
     user_info: Optional[dict] = None
     user_infos: Optional[dict] = None
+    buy_price_tax_inclusive: Optional[bool] = None
+    cost_price_tax_inclusive: Optional[bool] = None
+    cost_tax_type: Optional[str] = None
+    pricing_tax_type: Optional[str] = None
+    custom_fields: Optional[dict] = None

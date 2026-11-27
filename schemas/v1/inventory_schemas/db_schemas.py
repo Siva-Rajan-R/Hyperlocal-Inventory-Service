@@ -42,6 +42,10 @@ class CreateInventoryPricingDbSchema(BaseModel):
     discount_type:Optional[str]=None
     discount_amount:Optional[float]=None
     offer_valid_until:Optional[Union[str, date]]=None
+    buy_price_tax_inclusive:Optional[bool]=None
+    cost_price_tax_inclusive:Optional[bool]=None
+    cost_tax_type:Optional[str]=None
+    pricing_tax_type:Optional[str]=None
 
 class UpdateInventoryPricingDbSchema(BaseModel):
     shop_id:str
@@ -57,6 +61,10 @@ class UpdateInventoryPricingDbSchema(BaseModel):
     discount_type:Optional[str]=None
     discount_amount:Optional[float]=None
     offer_valid_until:Optional[Union[str, date]]=None
+    buy_price_tax_inclusive:Optional[bool]=None
+    cost_price_tax_inclusive:Optional[bool]=None
+    cost_tax_type:Optional[str]=None
+    pricing_tax_type:Optional[str]=None
 
 
 

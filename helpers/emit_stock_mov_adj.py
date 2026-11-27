@@ -2,6 +2,7 @@ from core.utils.user_context import current_user_ctx
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel
 from datetime import datetime
+import re
 from icecream import ic
 
 from messaging.saga_producer import SagaProducer, SagaStateErrorTypDict, SagaStateExecutionTypDict, CreateSagaStateSchema
@@ -206,6 +207,34 @@ async def emit_stock_mov_adj(session: AsyncSession, data: List[dict]) -> bool:
             exp_d = (batch_infos.get('expiry_date') if batch_infos else None) or (b_info_val.get('expiry_date') if isinstance(b_info_val, dict) else None)
             mfg_d = (batch_infos.get('manufacturing_date') if batch_infos else None) or (b_info_val.get('manufacturing_date') if isinstance(b_info_val, dict) else None)
 
+            # Pricing and tax calculation for stock adjustment
+            raw_buy = float(val.get('buy_price') or stock_infos.get('buy_price') or (prod_db.get('pricing_infos', {}).get('buy_price') if isinstance(prod_db.get('pricing_infos'), dict) else 0.0) or 0.0)
+            raw_sell = float(val.get('sell_price') or stock_infos.get('sell_price') or (prod_db.get('pricing_infos', {}).get('sell_price') if isinstance(prod_db.get('pricing_infos'), dict) else 0.0) or 0.0)
+            p_gst_str = str(val.get('gst') or prod_db.get('gst') or "0%").strip()
+            gst_numeric = 0.0
+            try:
+                gst_numeric = float(re.sub(r'[^0-9.]', '', p_gst_str) or 0.0)
+            except Exception:
+                gst_numeric = 0.0
+
+            is_buy_inclusive = bool(
+                val.get('buy_price_tax_inclusive') is True
+                or val.get('cost_price_tax_inclusive') is True
+                or val.get('cost_tax_type') == 'inclusive'
+                or (prod_db.get('custom_fields', {}).get('buy_price_tax_inclusive') if isinstance(prod_db.get('custom_fields'), dict) else False)
+                or (prod_db.get('custom_fields', {}).get('cost_tax_type') == 'inclusive' if isinstance(prod_db.get('custom_fields'), dict) else False)
+                or item_entity_name == 'OPENING_STOCK'
+            )
+
+            if is_buy_inclusive:
+                cost_with_gst = raw_buy
+                base_cost = round(raw_buy / (1.0 + (gst_numeric / 100.0)), 2) if gst_numeric > 0 else raw_buy
+                tax_cost = round(raw_buy - base_cost, 2)
+            else:
+                base_cost = raw_buy
+                tax_cost = round(raw_buy * (gst_numeric / 100.0), 2) if gst_numeric > 0 else 0.0
+                cost_with_gst = round(raw_buy + tax_cost, 2)
+
             stock_mov_adj_items.append({
                 'product_id': product_id,
                 'name': product_name,
@@ -229,7 +258,17 @@ async def emit_stock_mov_adj(session: AsyncSession, data: List[dict]) -> bool:
                 'description': item_desc,
                 'stocks_before': stock_before,
                 'stocks_after': stock_after,
-                'stocks': stocks_adjusted
+                'stocks': stocks_adjusted,
+                'buy_price': raw_buy,
+                'sell_price': raw_sell,
+                'cost_price': cost_with_gst,
+                'cost_with_gst': cost_with_gst,
+                'base_cost': base_cost,
+                'tax_cost': tax_cost,
+                'tax_rate': p_gst_str,
+                'gst': p_gst_str,
+                'buy_price_tax_inclusive': is_buy_inclusive,
+                'cost_tax_type': 'inclusive' if is_buy_inclusive else 'exclusive',
             })
 
     entity_id_val = None

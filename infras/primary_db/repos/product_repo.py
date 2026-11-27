@@ -311,6 +311,10 @@ class ProductRepo:
             "additional_infos": add_infos,
             "custom_fields": add_infos,
             "return_policy": ret_policy,
+            "buy_price_tax_inclusive": add_infos.get("buy_price_tax_inclusive") if add_infos.get("buy_price_tax_inclusive") is not None else True,
+            "cost_price_tax_inclusive": add_infos.get("cost_price_tax_inclusive") if add_infos.get("cost_price_tax_inclusive") is not None else True,
+            "cost_tax_type": add_infos.get("cost_tax_type") or "inclusive",
+            "pricing_tax_type": add_infos.get("pricing_tax_type") or "inclusive",
         }
 
         # Build Lookups
@@ -431,6 +435,10 @@ class ProductRepo:
                                 "discount_type": p_add.get("discount_type") if p_add.get("discount_type") is not None else add_infos.get("discount_type"),
                                 "discount_amount": p_add.get("discount_amount") if p_add.get("discount_amount") is not None else add_infos.get("discount_amount"),
                                 "offer_valid_until": p_add.get("offer_valid_until") if p_add.get("offer_valid_until") is not None else add_infos.get("offer_valid_until"),
+                                "buy_price_tax_inclusive": p_add.get("buy_price_tax_inclusive") if p_add.get("buy_price_tax_inclusive") is not None else add_infos.get("buy_price_tax_inclusive", True),
+                                "cost_price_tax_inclusive": p_add.get("cost_price_tax_inclusive") if p_add.get("cost_price_tax_inclusive") is not None else add_infos.get("cost_price_tax_inclusive", True),
+                                "cost_tax_type": p_add.get("cost_tax_type") or add_infos.get("cost_tax_type") or "inclusive",
+                                "pricing_tax_type": p_add.get("pricing_tax_type") or add_infos.get("pricing_tax_type") or "inclusive",
                             } if pricing else {},
                             "serialno_infos": sn_list
                         }
@@ -449,6 +457,10 @@ class ProductRepo:
                             "discount_type": bp_add.get("discount_type") if bp_add.get("discount_type") is not None else add_infos.get("discount_type"),
                             "discount_amount": bp_add.get("discount_amount") if bp_add.get("discount_amount") is not None else add_infos.get("discount_amount"),
                             "offer_valid_until": bp_add.get("offer_valid_until") if bp_add.get("offer_valid_until") is not None else add_infos.get("offer_valid_until"),
+                            "buy_price_tax_inclusive": bp_add.get("buy_price_tax_inclusive") if bp_add.get("buy_price_tax_inclusive") is not None else add_infos.get("buy_price_tax_inclusive", True),
+                            "cost_price_tax_inclusive": bp_add.get("cost_price_tax_inclusive") if bp_add.get("cost_price_tax_inclusive") is not None else add_infos.get("cost_price_tax_inclusive", True),
+                            "cost_tax_type": bp_add.get("cost_tax_type") or add_infos.get("cost_tax_type") or "inclusive",
+                            "pricing_tax_type": bp_add.get("pricing_tax_type") or add_infos.get("pricing_tax_type") or "inclusive",
                         }
                     elif variant_infos[variant_id]["batch_infos"]:
                         variant_infos[variant_id]["pricing_infos"] = variant_infos[variant_id]["batch_infos"][0].get("pricing_infos", {})
@@ -487,6 +499,10 @@ class ProductRepo:
                             "discount_type": p_add.get("discount_type") if p_add.get("discount_type") is not None else (v_add.get("discount_type") if v_add.get("discount_type") is not None else add_infos.get("discount_type")),
                             "discount_amount": p_add.get("discount_amount") if p_add.get("discount_amount") is not None else (v_add.get("discount_amount") if v_add.get("discount_amount") is not None else add_infos.get("discount_amount")),
                             "offer_valid_until": p_add.get("offer_valid_until") if p_add.get("offer_valid_until") is not None else (v_add.get("offer_valid_until") if v_add.get("offer_valid_until") is not None else add_infos.get("offer_valid_until")),
+                            "buy_price_tax_inclusive": p_add.get("buy_price_tax_inclusive") if p_add.get("buy_price_tax_inclusive") is not None else add_infos.get("buy_price_tax_inclusive", True),
+                            "cost_price_tax_inclusive": p_add.get("cost_price_tax_inclusive") if p_add.get("cost_price_tax_inclusive") is not None else add_infos.get("cost_price_tax_inclusive", True),
+                            "cost_tax_type": p_add.get("cost_tax_type") or add_infos.get("cost_tax_type") or "inclusive",
+                            "pricing_tax_type": p_add.get("pricing_tax_type") or add_infos.get("pricing_tax_type") or "inclusive",
                         }
                     if rop:
                         variant_infos[variant_id]["reorder_point_infos"] = {
@@ -566,6 +582,10 @@ class ProductRepo:
                             "discount_type": p_add.get("discount_type") if p_add.get("discount_type") is not None else add_infos.get("discount_type"),
                             "discount_amount": p_add.get("discount_amount") if p_add.get("discount_amount") is not None else add_infos.get("discount_amount"),
                             "offer_valid_until": p_add.get("offer_valid_until") if p_add.get("offer_valid_until") is not None else add_infos.get("offer_valid_until"),
+                            "buy_price_tax_inclusive": p_add.get("buy_price_tax_inclusive") if p_add.get("buy_price_tax_inclusive") is not None else add_infos.get("buy_price_tax_inclusive", True),
+                            "cost_price_tax_inclusive": p_add.get("cost_price_tax_inclusive") if p_add.get("cost_price_tax_inclusive") is not None else add_infos.get("cost_price_tax_inclusive", True),
+                            "cost_tax_type": p_add.get("cost_tax_type") or add_infos.get("cost_tax_type") or "inclusive",
+                            "pricing_tax_type": p_add.get("pricing_tax_type") or add_infos.get("pricing_tax_type") or "inclusive",
                         } if pricing else {},
                         "serialno_infos": sn_list
                     }
@@ -584,6 +604,10 @@ class ProductRepo:
                         "discount_type": bp_add.get("discount_type") if bp_add.get("discount_type") is not None else add_infos.get("discount_type"),
                         "discount_amount": bp_add.get("discount_amount") if bp_add.get("discount_amount") is not None else add_infos.get("discount_amount"),
                         "offer_valid_until": bp_add.get("offer_valid_until") if bp_add.get("offer_valid_until") is not None else add_infos.get("offer_valid_until"),
+                        "buy_price_tax_inclusive": bp_add.get("buy_price_tax_inclusive") if bp_add.get("buy_price_tax_inclusive") is not None else add_infos.get("buy_price_tax_inclusive", True),
+                        "cost_price_tax_inclusive": bp_add.get("cost_price_tax_inclusive") if bp_add.get("cost_price_tax_inclusive") is not None else add_infos.get("cost_price_tax_inclusive", True),
+                        "cost_tax_type": bp_add.get("cost_tax_type") or add_infos.get("cost_tax_type") or "inclusive",
+                        "pricing_tax_type": bp_add.get("pricing_tax_type") or add_infos.get("pricing_tax_type") or "inclusive",
                     }
                 elif batch_infos:
                     pricing_infos = batch_infos[0].get("pricing_infos", {})
@@ -619,6 +643,10 @@ class ProductRepo:
                         "discount_type": p_add.get("discount_type") if p_add.get("discount_type") is not None else add_infos.get("discount_type"),
                         "discount_amount": p_add.get("discount_amount") if p_add.get("discount_amount") is not None else add_infos.get("discount_amount"),
                         "offer_valid_until": p_add.get("offer_valid_until") if p_add.get("offer_valid_until") is not None else add_infos.get("offer_valid_until"),
+                        "buy_price_tax_inclusive": p_add.get("buy_price_tax_inclusive") if p_add.get("buy_price_tax_inclusive") is not None else add_infos.get("buy_price_tax_inclusive", True),
+                        "cost_price_tax_inclusive": p_add.get("cost_price_tax_inclusive") if p_add.get("cost_price_tax_inclusive") is not None else add_infos.get("cost_price_tax_inclusive", True),
+                        "cost_tax_type": p_add.get("cost_tax_type") or add_infos.get("cost_tax_type") or "inclusive",
+                        "pricing_tax_type": p_add.get("pricing_tax_type") or add_infos.get("pricing_tax_type") or "inclusive",
                     }
                 if rop:
                     reorder_point_infos = {

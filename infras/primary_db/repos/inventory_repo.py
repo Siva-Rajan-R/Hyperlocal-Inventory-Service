@@ -226,6 +226,14 @@ class InventoryRepo:
                             add_infos["discount_amount"] = d.discount_amount
                         if d.offer_valid_until is not None:
                             add_infos["offer_valid_until"] = str(d.offer_valid_until) if d.offer_valid_until else None
+                        if getattr(d, "buy_price_tax_inclusive", None) is not None:
+                            add_infos["buy_price_tax_inclusive"] = d.buy_price_tax_inclusive
+                        if getattr(d, "cost_price_tax_inclusive", None) is not None:
+                            add_infos["cost_price_tax_inclusive"] = d.cost_price_tax_inclusive
+                        if getattr(d, "cost_tax_type", None) is not None:
+                            add_infos["cost_tax_type"] = d.cost_tax_type
+                        if getattr(d, "pricing_tax_type", None) is not None:
+                            add_infos["pricing_tax_type"] = d.pricing_tax_type
                         if add_infos:
                             existing.additional_infos = add_infos
                     else:
@@ -242,6 +250,14 @@ class InventoryRepo:
                     new_add_infos["discount_amount"] = d.discount_amount
                 if d.offer_valid_until is not None:
                     new_add_infos["offer_valid_until"] = str(d.offer_valid_until) if d.offer_valid_until else None
+                if getattr(d, "buy_price_tax_inclusive", None) is not None:
+                    new_add_infos["buy_price_tax_inclusive"] = d.buy_price_tax_inclusive
+                if getattr(d, "cost_price_tax_inclusive", None) is not None:
+                    new_add_infos["cost_price_tax_inclusive"] = d.cost_price_tax_inclusive
+                if getattr(d, "cost_tax_type", None) is not None:
+                    new_add_infos["cost_tax_type"] = d.cost_tax_type
+                if getattr(d, "pricing_tax_type", None) is not None:
+                    new_add_infos["pricing_tax_type"] = d.pricing_tax_type
 
                 to_insert.append(
                     InventoryPricings(
