@@ -46,6 +46,8 @@ async def is_initial_stock_imported(shop_id: str) -> bool:
     return False
 
 async def get_shop_subscription(shop_id: str) -> Dict[str, Any]:
+    from datetime import datetime, timezone
+
     mock_expired = os.getenv("MOCK_SUBSCRIPTION_EXPIRED", "false").lower() in ("true", "1", "yes")
     if mock_expired:
         return {
@@ -62,16 +64,34 @@ async def get_shop_subscription(shop_id: str) -> Dict[str, Any]:
             "limits": {"max_skus": 999999, "max_users": 999999, "max_locations": 999999}
         }
     
+    def _is_doc_stale_or_expired(doc: dict) -> bool:
+        if doc.get("is_exempt") is True:
+            return False
+        if doc.get("status") == "expired" or doc.get("is_expired") is True:
+            return False
+        now = datetime.now(timezone.utc)
+        end_raw = doc.get("trial_ends_at") if doc.get("status") in ("trialing", "trial_available") else doc.get("current_period_end")
+        if end_raw:
+            try:
+                end_dt = datetime.fromisoformat(str(end_raw).replace("Z", "+00:00"))
+                if end_dt.tzinfo is None:
+                    end_dt = end_dt.replace(tzinfo=timezone.utc)
+                if now > end_dt:
+                    return True
+            except Exception:
+                pass
+        return False
+
     # 1. Check MongoDB
     try:
         shops_sub_collection = MONGO_CLIENT["ShopEmpDb"]["ShopSubscriptionsCollection"]
         doc = await shops_sub_collection.find_one({"shop_id": shop_id}, {"_id": 0})
-        if doc:
+        if doc and not _is_doc_stale_or_expired(doc):
             return doc
     except Exception as e:
         ic(f"Error checking subscription via Mongo: {e}")
 
-    # 2. Check HTTP ShopEmp Service
+    # 2. Check HTTP ShopEmp Service (Authoritative source: computes 14-day signup expiry & exemptions)
     try:
         async with httpx.AsyncClient(timeout=5) as client:
             resp = await client.get(f"{SHOPEMP_SERVICE_URL}/shops/subscriptions/current/{shop_id}")
