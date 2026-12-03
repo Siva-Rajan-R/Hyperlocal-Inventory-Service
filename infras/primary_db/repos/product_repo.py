@@ -14,7 +14,7 @@ from typing import Optional,List
 from icecream import ic
 from core.data_formats.enums.stock_adj_enums import StockAdjustmentTypesEnum
 from core.utils.prod_inv_unit_builder import build_inventory_units
-from core.utils.product_stock_filter import filter_product_item, has_stock_filter
+from core.utils.product_stock_filter import compute_overall_stock_stats, filter_product_item, has_stock_filter
 from ..models.inventory_model import InventoryPricings,InventoryStocks,InventoryStoragelocations,InventoryReorderPoint
 from collections import defaultdict
 
@@ -757,7 +757,7 @@ class ProductRepo:
                 selectinload(Products.storage_locations).load_only(*self.inventory_stl_cols),
                 selectinload(Products.reorder_points).load_only(*self.inventory_rop_cols),
             )
-            .order_by(Products.created_at.desc())
+            .order_by(Products.created_at.desc(), Products.id.asc())
         )
 
         if data.include_serialno:
@@ -777,37 +777,60 @@ class ProductRepo:
             return filtered[cursor:cursor + data.limit]
         return filtered
 
-    async def get_products_by_shop_id(self, data: GetProductsByShopId):
-        offset = data.offset if data.offset > 0 else 1
-        cursor = (offset - 1) * data.limit
+    async def get_overall_stats_by_shop_id(self, shop_id: str) -> dict:
+        """Compute stock KPI stats across all active, tracked products of a shop from Postgres."""
+        stmt = (
+            select(Products)
+            .where(
+                Products.shop_id == shop_id,
+                Products.is_active == True,
+                Products.have_tracking != False,
+            )
+            .options(
+                selectinload(Products.variants).load_only(*self.variant_cols),
+                selectinload(Products.batches).load_only(*self.batch_cols),
+                selectinload(Products.stocks).load_only(*self.inventory_stocks_cols),
+                selectinload(Products.pricings).load_only(*self.invetory_pricing_cols),
+                selectinload(Products.storage_locations).load_only(*self.inventory_stl_cols),
+                selectinload(Products.reorder_points).load_only(*self.inventory_rop_cols),
+            )
+        )
+        res = (await self.session.execute(stmt)).scalars().all()
+        mapped = [self._map_product(product, include_serialno=False) for product in res]
+        return compute_overall_stock_stats(mapped)
 
-        stmt = select(Products).where(Products.shop_id == data.shop_id)
+    async def get_products_by_shop_id(self, data: GetProductsByShopId):
+        include_meta = bool(getattr(data, "include_meta", False))
+        offset = data.offset if (data.offset and data.offset > 0) else 1
+        cursor = (offset - 1) * data.limit if data.limit else 0
+
+        base_stmt = select(Products).where(Products.shop_id == data.shop_id)
 
         if getattr(data, 'exclude_inactive', None) is True:
-            stmt = stmt.where(Products.is_active == True)
+            base_stmt = base_stmt.where(Products.is_active == True)
         elif getattr(data, 'exclude_active', None) is True:
-            stmt = stmt.where(Products.is_active == False)
+            base_stmt = base_stmt.where(Products.is_active == False)
         elif data.active is not None:
-            stmt = stmt.where(Products.is_active == data.active)
+            base_stmt = base_stmt.where(Products.is_active == data.active)
 
         if getattr(data, 'exclude_tracking', None) is True:
-            stmt = stmt.where(Products.have_tracking == False)
+            base_stmt = base_stmt.where(Products.have_tracking == False)
         elif getattr(data, 'exclude_non_tracking', None) is True:
-            stmt = stmt.where(Products.have_tracking == True)
+            base_stmt = base_stmt.where(Products.have_tracking == True)
         elif getattr(data, 'have_tracking', None) is not None:
-            stmt = stmt.where(Products.have_tracking == data.have_tracking)
+            base_stmt = base_stmt.where(Products.have_tracking == data.have_tracking)
 
         if data.visible_online is not None:
-            stmt = stmt.where(Products.visible_online == data.visible_online)
+            base_stmt = base_stmt.where(Products.visible_online == data.visible_online)
         if getattr(data, 'category_id', None):
-            stmt = stmt.where(Products.category_id == data.category_id)
+            base_stmt = base_stmt.where(Products.category_id == data.category_id)
         if getattr(data, 'unit_id', None):
-            stmt = stmt.where(Products.unit_id == data.unit_id)
+            base_stmt = base_stmt.where(Products.unit_id == data.unit_id)
 
         search_q = getattr(data, 'query', None) or getattr(data, 'q', None)
         if search_q:
             search_term = f"%{search_q}%"
-            stmt = stmt.outerjoin(ProductVariants, Products.id == ProductVariants.product_id).where(
+            base_stmt = base_stmt.outerjoin(ProductVariants, Products.id == ProductVariants.product_id).where(
                 or_(
                     Products.name.ilike(search_term),
                     Products.id.ilike(search_term),
@@ -825,7 +848,7 @@ class ProductRepo:
             ).distinct()
 
         stmt = (
-            stmt
+            base_stmt
             .options(
                 selectinload(Products.variants).load_only(*self.variant_cols),
                 selectinload(Products.batches).load_only(*self.batch_cols),
@@ -834,7 +857,7 @@ class ProductRepo:
                 selectinload(Products.storage_locations).load_only(*self.inventory_stl_cols),
                 selectinload(Products.reorder_points).load_only(*self.inventory_rop_cols),
             )
-            .order_by(Products.created_at.desc())
+            .order_by(Products.created_at.desc(), Products.id.asc())
         )
 
         if data.include_serialno:
@@ -843,16 +866,38 @@ class ProductRepo:
             )
 
         if not has_stock_filter(data):
-            stmt = stmt.limit(data.limit).offset(cursor)
+            total_count = 0
+            if include_meta:
+                count_stmt = select(func.count()).select_from(
+                    base_stmt.with_only_columns(Products.id).subquery()
+                )
+                total_count = (await self.session.execute(count_stmt)).scalar() or 0
+            if data.limit:
+                stmt = stmt.limit(data.limit).offset(cursor)
             res = (await self.session.execute(stmt)).scalars().all()
-            return [self._map_product(product, data.include_serialno) for product in res]
+            items = [self._map_product(product, data.include_serialno) for product in res]
+            if not include_meta:
+                return items
+            overall_stats = await self.get_overall_stats_by_shop_id(data.shop_id)
+            return {
+                "inventories": items,
+                "total_count": total_count,
+                "overall_stats": overall_stats,
+            }
 
         res = (await self.session.execute(stmt)).scalars().all()
         mapped = [self._map_product(product, data.include_serialno) for product in res]
         filtered = [p for p in mapped if filter_product_item(p, data)]
-        if data.limit:
-            return filtered[cursor:cursor + data.limit]
-        return filtered
+        total_count = len(filtered)
+        items = filtered[cursor:cursor + data.limit] if data.limit else filtered
+        if not include_meta:
+            return items
+        overall_stats = await self.get_overall_stats_by_shop_id(data.shop_id)
+        return {
+            "inventories": items,
+            "total_count": total_count,
+            "overall_stats": overall_stats,
+        }
 
     async def get_products_by_id(self, data: GetProductsById):
         stmt = select(Products).where(Products.shop_id == data.shop_id, Products.id == data.id)

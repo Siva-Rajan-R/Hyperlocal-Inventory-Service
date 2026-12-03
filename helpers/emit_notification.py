@@ -1,6 +1,7 @@
-import asyncio
-from icecream import ic
 from typing import Optional, List
+from icecream import ic
+from core.configs.settings_config import SETTINGS
+
 
 async def emit_notification(
     title: str,
@@ -13,6 +14,11 @@ async def emit_notification(
 ):
     try:
         from messaging.main import RabbitMQMessagingConfig
+        env_val = str(getattr(SETTINGS.ENVIRONMENT, "value", SETTINGS.ENVIRONMENT)).lower()
+        meta = dict(additional_metadata) if isinstance(additional_metadata, dict) else {}
+        if not meta.get("environment"):
+            meta["environment"] = env_val
+
         rabbitmq_msg_obj = RabbitMQMessagingConfig()
         payload = {
             "title": title,
@@ -21,14 +27,18 @@ async def emit_notification(
             "user_id": user_id,
             "user_ids": user_ids,
             "target_type": target_type,
-            "additional_metadata": additional_metadata or {}
+            "environment": env_val,
+            "additional_metadata": meta,
         }
-        await rabbitmq_msg_obj.publish_event(
+        published = await rabbitmq_msg_obj.publish_event(
             routing_key="notifications.service.routing.key",
             exchange_name="notifications.service.exchange",
             payload=payload,
             headers={}
         )
-        ic(f"Notification event emitted successfully: {title}")
+        if published:
+            ic(f"Notification event emitted successfully: {title} (env={env_val})")
+        else:
+            ic(f"Notification event publish skipped: {title} (env={env_val})")
     except Exception as e:
-        ic(f"Failed to emit notification event: {e}")
+        ic(f"Failed to emit notification event '{title}': {e}")

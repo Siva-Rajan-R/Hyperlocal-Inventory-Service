@@ -36,6 +36,98 @@ from ..services.customfield_service import CustomFieldsService
 from schemas.v1.request_schemas.customfield_schema import CreateCustomFieldSchema,UpdateCustomFieldSchema,UpdateCustomFieldValueSchema,CreateCustomFieldValueSchema,BulkCreateCustomFieldValuesSchema,GetvaluesByProductId
 from core.utils.similarity_check import find_similar_name
 
+def _build_bulk_import_notification_payload(
+    results: List[dict],
+    errors: List[str],
+    shop_id: Optional[str],
+    executing_user_id: Optional[str] = None,
+) -> Optional[dict]:
+    """Build the notification payload for a bulk import operation."""
+    if not (results or errors) or not shop_id:
+        return None
+
+    from core.configs.settings_config import SETTINGS
+    env_val = str(getattr(SETTINGS.ENVIRONMENT, "value", SETTINGS.ENVIRONMENT)).lower()
+
+    summary_errors = "; ".join(errors[:5])
+    more = f" (+{len(errors) - 5} more)" if len(errors) > 5 else ""
+
+    if results and errors:
+        title = "Bulk Import Completed"
+        notif_type = "warning"
+        notif_msg = f"Successfully imported {len(results)} products. {len(errors)} failed: {summary_errors}{more}"
+    elif not results and errors:
+        title = "Bulk Import Failed"
+        notif_type = "error"
+        notif_msg = f"Failed to import {len(errors)} products: {summary_errors}{more}"
+    else:
+        title = "Bulk Import Completed"
+        notif_type = "success"
+        notif_msg = f"Successfully imported {len(results)} products."
+
+    return {
+        "title": title,
+        "message": notif_msg,
+        "type": notif_type,
+        "user_id": executing_user_id or shop_id,
+        "additional_metadata": {
+            "shop_id": shop_id,
+            "audience": "merchant",
+            "target_shop": True,
+            "count": len(results),
+            "failed_count": len(errors),
+            "errors": errors[:50],
+            "module": "inventory",
+            "bulk": True,
+            "environment": env_val,
+        },
+    }
+
+
+async def emit_bulk_import_notification(
+    results: List[dict],
+    errors: List[str],
+    shop_id: Optional[str],
+    executing_user_id: Optional[str] = None,
+) -> None:
+    """Await emission of a single summary notification for a bulk import operation."""
+    payload = _build_bulk_import_notification_payload(
+        results=results,
+        errors=errors,
+        shop_id=shop_id,
+        executing_user_id=executing_user_id,
+    )
+    if not payload:
+        return
+    try:
+        from helpers.emit_notification import emit_notification
+        await emit_notification(**payload)
+    except Exception as notif_err:
+        ic(f"Bulk notification error: {notif_err}")
+
+
+def schedule_bulk_import_notification(
+    results: List[dict],
+    errors: List[str],
+    shop_id: Optional[str],
+    executing_user_id: Optional[str] = None,
+) -> None:
+    """Schedule a single summary notification for a bulk import operation."""
+    payload = _build_bulk_import_notification_payload(
+        results=results,
+        errors=errors,
+        shop_id=shop_id,
+        executing_user_id=executing_user_id,
+    )
+    if not payload:
+        return
+    try:
+        from helpers.emit_notification import emit_notification
+        asyncio.create_task(emit_notification(**payload))
+    except Exception as notif_err:
+        ic(f"Bulk notification error: {notif_err}")
+
+
 def is_same_batch(b1, b2) -> bool:
     if not b1 and not b2:
         return True
@@ -883,7 +975,12 @@ class ProductInventoryService:
                         message=f"Product '{data.name}' has been successfully created.",
                         type="info",
                         user_id=executing_user_id or data.shop_id,
-                        additional_metadata={"product_id": product_id}
+                        additional_metadata={
+                            "product_id": product_id,
+                            "shop_id": data.shop_id,
+                            "audience": "merchant",
+                            "target_shop": True,
+                        }
                     ))
                 except Exception as notification_error:
                     ic(f"Notification error: {notification_error}")
@@ -899,13 +996,23 @@ class ProductInventoryService:
                         title="Product Creation Failed",
                         message=f"Failed to create product '{data.name}': {str(e)}",
                         type="error",
-                        user_id=executing_user_id or data.shop_id
+                        user_id=executing_user_id or data.shop_id,
+                        additional_metadata={
+                            "shop_id": data.shop_id,
+                            "audience": "merchant",
+                            "target_shop": True,
+                        }
                     ))
                 except Exception as notification_error:
                     ic(f"Notification error: {notification_error}")
             raise e
 
-    async def create_bulk_prodinv_items(self, data: List[CreateProdInvSchema], executing_user_id: Optional[str] = None):
+    async def create_bulk_prodinv_items(
+        self,
+        data: List[CreateProdInvSchema],
+        executing_user_id: Optional[str] = None,
+        pre_errors: Optional[List[str]] = None,
+    ):
         if not data:
             return [], []
 
@@ -1271,28 +1378,6 @@ class ProductInventoryService:
                 )
             except Exception as act_err:
                 ic(f"Bulk activity log error: {act_err}")
-
-            # 10. Emit Exactly ONE Notification
-            if results and shop_id:
-                try:
-                    from helpers.emit_notification import emit_notification
-                    notif_msg = f"Successfully imported {len(results)} products."
-                    if errors:
-                        notif_msg += f" ({len(errors)} failed)"
-                    asyncio.create_task(emit_notification(
-                        title="Bulk Import Completed",
-                        message=notif_msg,
-                        type="success" if not errors else "warning",
-                        user_id=executing_user_id or shop_id,
-                        additional_metadata={
-                            "count": len(results),
-                            "failed_count": len(errors),
-                            "module": "inventory",
-                            "bulk": True
-                        }
-                    ))
-                except Exception as notif_err:
-                    ic(f"Bulk notification error: {notif_err}")
 
             return results, errors
 
@@ -2118,14 +2203,22 @@ class ProductInventoryService:
         return res
 
     async def bulk_delete(self, shop_id: str, ids: List[str], executing_user_id: Optional[str] = None):
+        from ..models.inventory_model import InventoryReservation
+        from ..models.customfield_model import ProductCustomFieldsValues
+
         deleted_ids = []
+        actual_deleted_pg_ids = []
         failed_items = []
         all_image_urls = []
 
         for pid in ids:
             try:
-                prod_get = await ProductRepo(session=self.session).get_products_by_id(GetProductsById(shop_id=shop_id, id=pid))
-                if not prod_get:
+                prod_stmt = select(Products.id, Products.name, Products.image_url).where(
+                    Products.shop_id == shop_id,
+                    or_(Products.id == pid, Products.ui_id == pid),
+                )
+                prod_row = (await self.session.execute(prod_stmt)).mappings().one_or_none()
+                if not prod_row:
                     failed_items.append({
                         "id": pid,
                         "name": pid,
@@ -2133,43 +2226,30 @@ class ProductInventoryService:
                     })
                     continue
 
-                prod_name = prod_get.get("name", pid) if isinstance(prod_get, dict) else getattr(prod_get, "name", pid)
+                actual_pid = prod_row["id"]
+                prod_name = prod_row.get("name") or pid
+                prod_images = prod_row.get("image_url") or []
 
-                stock_stmt = select(
-                    func.coalesce(func.sum(InventoryStocks.physical_stocks), 0.0).label("total_physical"),
-                    func.coalesce(func.sum(InventoryStocks.available_stocks), 0.0).label("total_available"),
-                    func.coalesce(func.sum(InventoryStocks.reserved_stocks), 0.0).label("total_reserved")
-                ).where(
-                    InventoryStocks.product_id == pid,
-                    InventoryStocks.shop_id == shop_id
-                )
-                stock_res = (await self.session.execute(stock_stmt)).one_or_none()
-                if stock_res:
-                    total_physical = float(stock_res.total_physical or 0.0)
-                    total_available = float(stock_res.total_available or 0.0)
-                    total_reserved = float(stock_res.total_reserved or 0.0)
-                    if total_physical > 0 or total_available > 0 or total_reserved > 0:
-                        failed_items.append({
-                            "id": pid,
-                            "name": prod_name,
-                            "reason": f"Stock is not zero (Physical: {total_physical}, Available: {total_available}, Reserved: {total_reserved}). Stock must be 0 before deletion."
-                        })
-                        continue
+                # Delete all dependent records in Postgres before deleting the parent Product
+                await self.session.execute(delete(InventoryStocks).where(InventoryStocks.product_id == actual_pid, InventoryStocks.shop_id == shop_id))
+                await self.session.execute(delete(InventoryPricings).where(InventoryPricings.product_id == actual_pid, InventoryPricings.shop_id == shop_id))
+                await self.session.execute(delete(InventoryStoragelocations).where(InventoryStoragelocations.product_id == actual_pid, InventoryStoragelocations.shop_id == shop_id))
+                await self.session.execute(delete(InventoryReorderPoint).where(InventoryReorderPoint.product_id == actual_pid, InventoryReorderPoint.shop_id == shop_id))
+                await self.session.execute(delete(InventoryReservation).where(InventoryReservation.product_id == actual_pid, InventoryReservation.shop_id == shop_id))
+                await self.session.execute(delete(ProductCustomFieldsValues).where(ProductCustomFieldsValues.product_id == actual_pid, ProductCustomFieldsValues.shop_id == shop_id))
+                await self.session.execute(delete(ProductSerialNumbers).where(ProductSerialNumbers.product_id == actual_pid, ProductSerialNumbers.shop_id == shop_id))
+                await self.session.execute(delete(ProductBatches).where(ProductBatches.product_id == actual_pid, ProductBatches.shop_id == shop_id))
+                await self.session.execute(delete(ProductVariants).where(ProductVariants.product_id == actual_pid, ProductVariants.shop_id == shop_id))
 
-                await self.session.execute(delete(InventoryStocks).where(InventoryStocks.product_id == pid, InventoryStocks.shop_id == shop_id))
-                await self.session.execute(delete(InventoryPricings).where(InventoryPricings.product_id == pid, InventoryPricings.shop_id == shop_id))
-                await self.session.execute(delete(InventoryStoragelocations).where(InventoryStoragelocations.product_id == pid, InventoryStoragelocations.shop_id == shop_id))
-                await self.session.execute(delete(InventoryReorderPoint).where(InventoryReorderPoint.product_id == pid, InventoryReorderPoint.shop_id == shop_id))
+                del_res = (
+                    await self.session.execute(
+                        delete(Products)
+                        .where(Products.id == actual_pid, Products.shop_id == shop_id)
+                        .returning(Products.id, Products.image_url)
+                    )
+                ).mappings().one_or_none()
 
-                try:
-                    from ..models.customfield_model import ProductCustomFieldsValues
-                    await self.session.execute(delete(ProductCustomFieldsValues).where(ProductCustomFieldsValues.product_id == pid, ProductCustomFieldsValues.shop_id == shop_id))
-                except Exception as e:
-                    ic(f"Error cleaning up custom fields values on product bulk delete: {e}")
-
-                product_del_data = DeleteProductDbSchema(id=pid, shop_id=shop_id)
-                res = await ProductRepo(session=self.session).delete_product(data=product_del_data)
-                if not res:
+                if not del_res:
                     failed_items.append({
                         "id": pid,
                         "name": prod_name,
@@ -2177,9 +2257,11 @@ class ProductInventoryService:
                     })
                     continue
 
-                if res.image_url:
-                    all_image_urls.extend(res.image_url)
+                img_urls = del_res.get("image_url") or prod_images
+                if img_urls:
+                    all_image_urls.extend(img_urls)
 
+                actual_deleted_pg_ids.append(actual_pid)
                 deleted_ids.append(pid)
 
             except Exception as e:
@@ -2193,14 +2275,17 @@ class ProductInventoryService:
             await self.session.commit()
         except Exception as e:
             ic(f"Error committing bulk delete session: {e}")
+            raise
 
-        if deleted_ids:
+        deleted_count = len(deleted_ids)
+
+        if actual_deleted_pg_ids:
             try:
                 from infras.read_db.repos.inventory_repo import InventoryReadDbRepo
                 from infras.read_db.repos.prod_inv_repo import ProdInvReadDbRepo
-                await InventoryReadDbRepo.delete_inventory_bulk(inventory_ids=deleted_ids, shop_id=shop_id)
-                await ProdInvReadDbRepo.delete_product_bulk(product_ids=deleted_ids, shop_id=shop_id)
-                ic(f"Bulk Read DB sync: {len(deleted_ids)} products deleted from read DB")
+                await InventoryReadDbRepo.delete_inventory_bulk(inventory_ids=actual_deleted_pg_ids, shop_id=shop_id)
+                await ProdInvReadDbRepo.delete_product_bulk(product_ids=actual_deleted_pg_ids, shop_id=shop_id)
+                ic(f"Bulk Read DB sync: {len(actual_deleted_pg_ids)} products deleted from read DB")
             except Exception as e:
                 ic(f"Error syncing bulk delete to read DB: {e}")
 
@@ -2211,6 +2296,29 @@ class ProductInventoryService:
             except Exception as e:
                 ic(f"Failed to delete assets in bulk delete: {e}")
 
+        if deleted_count > 0:
+            try:
+                from messaging.main import RabbitMQMessagingConfig
+                rabbitmq_msg_obj = RabbitMQMessagingConfig()
+                await rabbitmq_msg_obj.publish_event(
+                    routing_key="activity_logs.routing.key",
+                    exchange_name="activity_logs.exchange",
+                    payload={
+                        "shop_id": shop_id,
+                        **get_activity_log_user_info(),
+                        "service": "Inventory",
+                        "action": "DELETED",
+                        "entity_type": "PRODUCTS",
+                        "entity_id": "BULK_DELETE",
+                        "entity_name": f"{deleted_count} Products",
+                        "description": f"{deleted_count} Products deleted",
+                        "changes": []
+                    },
+                    headers={}
+                )
+            except Exception as e:
+                ic(f"Failed to publish bulk delete activity log: {e}")
+
         if deleted_ids or failed_items:
             try:
                 from helpers.emit_notification import emit_notification
@@ -2218,21 +2326,28 @@ class ProductInventoryService:
                     msg = f"Successfully deleted {len(deleted_ids)} product(s)."
                     ntype = "info"
                 else:
-                    msg = f"Deleted {len(deleted_ids)} product(s). {len(failed_items)} product(s) could not be deleted (existing stock)."
+                    msg = f"Deleted {len(deleted_ids)} product(s). {len(failed_items)} product(s) could not be deleted."
                     ntype = "warning"
 
                 asyncio.create_task(emit_notification(
                     title="Bulk Product Deletion",
                     message=msg,
                     type=ntype,
-                    user_id=executing_user_id or shop_id
+                    user_id=executing_user_id or shop_id,
+                    additional_metadata={
+                        "shop_id": shop_id,
+                        "audience": "merchant",
+                        "target_shop": True,
+                        "module": "inventory",
+                        "bulk": True,
+                    },
                 ))
             except Exception as notification_error:
                 ic(f"Notification error in bulk delete: {notification_error}")
 
         return {
             "total": len(ids),
-            "deleted_count": len(deleted_ids),
+            "deleted_count": deleted_count,
             "failed_count": len(failed_items),
             "deleted_ids": deleted_ids,
             "failed_items": failed_items,
@@ -3200,7 +3315,14 @@ class ProductInventoryService:
                     title="Bulk Inventory Updated",
                     message=f"Successfully processed bulk inventory update for {len(product_tocheck)} products.",
                     type="info",
-                    user_id=executing_user_id or shop_id
+                    user_id=executing_user_id or shop_id,
+                    additional_metadata={
+                        "shop_id": shop_id,
+                        "audience": "merchant",
+                        "target_shop": True,
+                        "module": "inventory",
+                        "bulk": True,
+                    },
                 ))
             except Exception as notification_error:
                 ic(f"Notification error: {notification_error}")
@@ -3243,7 +3365,14 @@ class ProductInventoryService:
                     title="Bulk Inventory Update Failed",
                     message=f"Failed to process bulk inventory update: {str(e)}",
                     type="error",
-                    user_id=executing_user_id or first_shop_id
+                    user_id=executing_user_id or first_shop_id,
+                    additional_metadata={
+                        **({"shop_id": first_shop_id} if first_shop_id else {}),
+                        "audience": "merchant",
+                        "target_shop": True,
+                        "module": "inventory",
+                        "bulk": True,
+                    },
                 ))
             except Exception as notification_error:
                 ic(f"Notification error: {notification_error}")

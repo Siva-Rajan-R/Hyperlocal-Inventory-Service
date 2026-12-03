@@ -12,7 +12,11 @@ from hyperlocal_platform.core.enums.routingkey_enum import RoutingkeyActions,Rou
 from hyperlocal_platform.core.utils.routingkey_builder import generate_routingkey
 from hyperlocal_platform.core.utils.uuid_generator import generate_uuid
 from core.constants import SERVICE_NAME
-from infras.primary_db.services.prod_inv_service import ProductInventoryService
+from infras.primary_db.services.prod_inv_service import (
+    ProductInventoryService,
+    emit_bulk_import_notification,
+    schedule_bulk_import_notification,
+)
 from schemas.v1.product_schemas.request_schemas import GetAllProductSchema,GetProductsById,GetProductsByShopId,GetBulkProductsById
 from infras.primary_db.repos.product_repo import ProductRepo
 from core.data_formats.enums.inventory_enums import InventoryFetchMode
@@ -139,6 +143,56 @@ class HandleProdInvRequest:
                     _raise_mrp_error(f"Variant '{v_label}' selling price ({v_sp}) cannot exceed MRP ({v_mrp}).")
                 if v_osp is not None and float(v_osp) > v_mrp:
                     _raise_mrp_error(f"Variant '{v_label}' online selling price ({v_osp}) cannot exceed MRP ({v_mrp}).")
+
+    def _validate_untracked_bulk_pricing(self, item) -> None:
+        """Require positive buy_price, sell_price, and MRP for untracked Product List bulk imports."""
+        if getattr(item, "have_tracking", None) is not False or getattr(item, "is_active", None) is not False:
+            return
+
+        raw_cf = item.custom_fields if isinstance(getattr(item, "custom_fields", None), dict) else {}
+        parent_mrp = _extract_positive_float(getattr(item, "mrp", None)) or _extract_positive_float(raw_cf.get("mrp"))
+        has_variant = bool(getattr(item, "type_infos", None) and getattr(item.type_infos, "has_variant", False))
+        variant_infos = getattr(item, "variant_infos", None) or []
+
+        if has_variant and variant_infos:
+            for variant in variant_infos:
+                v_label = getattr(variant, "name", None) or "variant"
+                v_fields_set = getattr(variant, "model_fields_set", set())
+                raw_v_mrp = getattr(variant, "mrp", None)
+                if "mrp" not in v_fields_set or raw_v_mrp is None or raw_v_mrp == "":
+                    v_mrp = parent_mrp
+                else:
+                    v_mrp = _extract_positive_float(raw_v_mrp)
+
+                v_buy = _extract_positive_float(getattr(variant, "buy_price", None))
+                v_sell = _extract_positive_float(getattr(variant, "sell_price", None))
+
+                missing = []
+                if v_buy is None:
+                    missing.append("buy_price")
+                if v_sell is None:
+                    missing.append("sell_price")
+                if v_mrp is None:
+                    missing.append("mrp")
+                if missing:
+                    raise ValueError(
+                        f"Untracked product variant '{v_label}' requires positive {', '.join(missing)} (> 0)."
+                    )
+        else:
+            buy_val = _extract_positive_float(getattr(item, "buy_price", None))
+            sell_val = _extract_positive_float(getattr(item, "sell_price", None))
+
+            missing = []
+            if buy_val is None:
+                missing.append("buy_price")
+            if sell_val is None:
+                missing.append("sell_price")
+            if parent_mrp is None:
+                missing.append("mrp")
+            if missing:
+                raise ValueError(
+                    f"Untracked product requires positive {', '.join(missing)} (> 0)."
+                )
     
     async def create(self,data:CreateProdInvSchema, executing_user_id: Optional[str] = None):
         """
@@ -351,33 +405,84 @@ class HandleProdInvRequest:
                     )
                 )
 
-        # Validate selling price vs MRP in bulk items (both tracked and untracked)
-        for item in data:
-            self._validate_pricing_against_mrp(item, product_label=item.name)
-
         valid_items = []
+        pre_errors = []
         cust_field_obj = CustomFieldsService(session=self.session)
         fields_cache = {}
         for item in data:
             if getattr(item, 'type_infos', None) and getattr(item.type_infos, 'has_variant', False) and not getattr(item, 'variant_infos', None):
+                pre_errors.append(f"'{item.name}': Variant info is required when has_variant is enabled")
                 continue
 
-            if item.shop_id not in fields_cache:
-                fields_cache[item.shop_id] = await cust_field_obj.get_field_by_shop_id(data=GetFieldByShopIdSchema(shop_id=item.shop_id, paginate=False))
-            fields = fields_cache[item.shop_id]
-            raw_cf = dict(item.custom_fields) if item.custom_fields and isinstance(item.custom_fields, dict) else {}
-            valid_custom_fields = validate_and_filter_custom_fields(item.custom_fields, fields, category_id=item.category_id)
-            item_data = item.model_dump()
-            item_data["custom_fields"] = {**raw_cf, **valid_custom_fields}
-            valid_items.append(CreateProdInvSchema(**item_data))
-            
-        res, errors = await ProductInventoryService(session=self.session).create_bulk_prodinv_items(data=valid_items, executing_user_id=executing_user_id)
+            try:
+                # Validate mandatory pricing for untracked Product List bulk imports
+                self._validate_untracked_bulk_pricing(item)
+                # Validate selling price vs MRP per item (both tracked and untracked)
+                self._validate_pricing_against_mrp(item, product_label=item.name)
+
+                if item.shop_id not in fields_cache:
+                    fields_cache[item.shop_id] = await cust_field_obj.get_field_by_shop_id(data=GetFieldByShopIdSchema(shop_id=item.shop_id, paginate=False))
+                fields = fields_cache[item.shop_id]
+                raw_cf = dict(item.custom_fields) if item.custom_fields and isinstance(item.custom_fields, dict) else {}
+                valid_custom_fields = validate_and_filter_custom_fields(item.custom_fields, fields, category_id=item.category_id)
+                item_data = item.model_dump()
+                item_data["custom_fields"] = {**raw_cf, **valid_custom_fields}
+                valid_items.append(CreateProdInvSchema(**item_data))
+            except HTTPException as exc:
+                if isinstance(exc.detail, dict):
+                    err_detail = exc.detail.get("description") or exc.detail.get("msg") or str(exc.detail)
+                else:
+                    err_detail = str(exc.detail)
+                pre_errors.append(f"'{item.name}': {err_detail}")
+            except Exception as exc:
+                pre_errors.append(f"'{item.name}': {str(exc)}")
+
+        shop_id = data[0].shop_id if data else None
+        if valid_items:
+            try:
+                res, service_errors = await ProductInventoryService(session=self.session).create_bulk_prodinv_items(
+                    data=valid_items,
+                    executing_user_id=executing_user_id,
+                    pre_errors=pre_errors,
+                )
+            except Exception as exc:
+                await emit_bulk_import_notification(
+                    results=[],
+                    errors=pre_errors + [str(exc)],
+                    shop_id=shop_id,
+                    executing_user_id=executing_user_id,
+                )
+                raise
+        else:
+            res, service_errors = [], []
+
+        all_errors = pre_errors + service_errors
         if res:
-            await self.session.commit()
+            try:
+                await self.session.commit()
+            except Exception as commit_err:
+                await self.session.rollback()
+                await emit_bulk_import_notification(
+                    results=[],
+                    errors=all_errors + [f"Database commit failed: {str(commit_err)}"],
+                    shop_id=shop_id,
+                    executing_user_id=executing_user_id,
+                )
+                raise
+
+            await emit_bulk_import_notification(
+                results=res,
+                errors=all_errors,
+                shop_id=shop_id,
+                executing_user_id=executing_user_id,
+            )
+
             msg = "Bulk Inventory Products Created Successfully"
-            if errors:
-                msg += f" ({len(res)} created, {len(errors)} failed: {'; '.join(errors[:3])})"
-            return SuccessResponseTypDict(
+            if all_errors:
+                summary = "; ".join(all_errors[:5])
+                more = f" (+{len(all_errors) - 5} more)" if len(all_errors) > 5 else ""
+                msg += f" ({len(res)} created, {len(all_errors)} failed: {summary}{more})"
+            response = SuccessResponseTypDict(
                 detail=BaseResponseTypDict(
                     status_code=201,
                     success=True,
@@ -385,7 +490,21 @@ class HandleProdInvRequest:
                 ),
                 data=res
             )
-        error_description = "; ".join(errors[:5]) if errors else "Failed to create products in bulk"
+            if all_errors:
+                response["errors"] = all_errors
+            return response
+
+        if all_errors and shop_id:
+            await emit_bulk_import_notification(
+                results=[],
+                errors=all_errors,
+                shop_id=shop_id,
+                executing_user_id=executing_user_id,
+            )
+
+        error_description = "; ".join(all_errors[:5]) if all_errors else "Failed to create products in bulk"
+        if len(all_errors) > 5:
+            error_description += f" (+{len(all_errors) - 5} more)"
         raise HTTPException(
             status_code=400,
             detail=ErrorResponseTypDict(
@@ -593,14 +712,32 @@ class HandleProdInvRequest:
         )
 
     async def getby_shop_id(self, data: GetProductsByShopId):
+        include_meta = bool(getattr(data, "include_meta", False))
         try:
             res = await ProdInvReadDbRepo.get_by_shop_id(data=data)
         except Exception as e:
             ic(f"Error in read db get_by_shop_id: {e}")
             res = None
 
-        if not res and self.session:
+        is_empty_read = (not res) or (
+            include_meta
+            and isinstance(res, dict)
+            and not res.get("inventories")
+            and res.get("total_count", 0) == 0
+            and res.get("overall_stats", {}).get("total", 0) == 0
+        )
+        if is_empty_read and self.session:
             res = await ProductRepo(session=self.session).get_products_by_shop_id(data=data)
+
+        default_data = (
+            {
+                "inventories": [],
+                "total_count": 0,
+                "overall_stats": {"total": 0, "available": 0, "low": 0, "out_of_stock": 0},
+            }
+            if include_meta
+            else []
+        )
 
         return SuccessResponseTypDict(
             detail=BaseResponseTypDict(
@@ -608,7 +745,7 @@ class HandleProdInvRequest:
                 status_code=200,
                 success=True
             ),
-            data=res or []
+            data=res if res is not None else default_data
         )
     
     async def getby_id(self,data:GetProductsById):

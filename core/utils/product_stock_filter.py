@@ -286,6 +286,9 @@ def filter_product_item(d: dict, data: Any) -> bool:
         elif status_val in ["in_stock", "instock", "stock", "stocks"]:
             if not is_in_stock:
                 return False
+        elif status_val == "available":
+            if not (has_in_stock or has_low_stock):
+                return False
 
     return True
 
@@ -301,4 +304,30 @@ def has_stock_filter(data: Any) -> bool:
         if val is not None and is_truthy(val):
             return True
     return bool(getattr(data, 'stock_status', None))
+
+
+def compute_overall_stock_stats(docs: Any) -> dict:
+    """
+    Computes overall stock KPI counts across active, tracked products.
+    Returns {"total": int, "available": int, "low": int, "out_of_stock": int}.
+    """
+    total = 0
+    available = 0
+    low = 0
+    out_of_stock = 0
+    for doc in docs:
+        total += 1
+        _, _, _, has_out_of_stock, has_low_stock, has_in_stock = compute_product_stock_details(doc)
+        if has_in_stock or has_low_stock:
+            available += 1
+        if has_low_stock:
+            low += 1
+        if has_out_of_stock:
+            out_of_stock += 1
+    return {
+        "total": total,
+        "available": available,
+        "low": low,
+        "out_of_stock": out_of_stock,
+    }
 

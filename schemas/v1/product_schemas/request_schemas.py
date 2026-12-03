@@ -137,6 +137,7 @@ class GetProductsByShopId(BaseModel):
     limit:Optional[int]=10
     offset:Optional[int]=1
     include_serialno:Optional[bool]=False
+    include_meta:Optional[bool]=False
     active:Optional[bool]=None
     shop_id:str
     category_id:Optional[str]=None

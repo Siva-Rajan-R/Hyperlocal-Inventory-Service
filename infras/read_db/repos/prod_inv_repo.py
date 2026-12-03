@@ -1,5 +1,5 @@
 from pydoc import doc
-from typing import List,Optional
+from typing import List, Optional, Union
 from annotated_types import doc
 from sqlalchemy.ext.asyncio import AsyncSession
 from pymongo import UpdateOne
@@ -10,7 +10,13 @@ from integrations.utility_service import get_shop_category, get_shop_unit
 from infras.primary_db.repos.product_repo import ProductRepo
 from infras.primary_db.main import AsyncInventoryLocalSession
 
-from core.utils.product_stock_filter import compute_product_stock_and_rop, filter_product_item, has_stock_filter, is_truthy
+from core.utils.product_stock_filter import (
+    compute_overall_stock_stats,
+    compute_product_stock_and_rop,
+    filter_product_item,
+    has_stock_filter,
+    is_truthy,
+)
 
 def _clean_doc(d: dict) -> dict:
     if not isinstance(d, dict):
@@ -435,7 +441,7 @@ class ProdInvReadDbRepo:
             query = cls._build_search_query(data)
             has_stock_filter = cls._has_stock_filter(data)
 
-            cursor = PROD_INV_COLLECTION.find(query).sort("created_at", -1)
+            cursor = PROD_INV_COLLECTION.find(query).sort([("created_at", -1), ("id", 1), ("_id", 1)])
             
             if not has_stock_filter and getattr(data, 'limit', None):
                 offset = data.offset - 1 if (data.offset and data.offset > 0) else 0
@@ -466,24 +472,59 @@ class ProdInvReadDbRepo:
             return []
 
     @classmethod
+    async def get_overall_stats_by_shop_id(cls, shop_id: str) -> dict:
+        """Compute stock KPI stats across all active, tracked products of a shop."""
+        stats_projection = {
+            "_id": 0,
+            "have_tracking": 1,
+            "type_infos": 1,
+            "reorder_point": 1,
+            "reorder_point_infos": 1,
+            "stocks": 1,
+            "stock": 1,
+            "stock_infos": 1,
+            "variants": 1,
+            "batch_infos": 1,
+        }
+        docs = await PROD_INV_COLLECTION.find(
+            {
+                "shop_id": shop_id,
+                "is_active": True,
+                "have_tracking": {"$ne": False},
+            },
+            stats_projection,
+        ).to_list(length=None)
+        return compute_overall_stock_stats(docs)
+
+    @classmethod
     async def get_by_shop_id(
         cls,
         data:GetProductsByShopId
-    ) -> List[dict]:
+    ) -> Union[List[dict], dict, None]:
+        include_meta = bool(getattr(data, "include_meta", False))
         try:
             query = cls._build_search_query(data, base_query={"shop_id": data.shop_id})
             has_stock_filter = cls._has_stock_filter(data)
 
-            cursor = PROD_INV_COLLECTION.find(query).sort("created_at", -1)
-            
-            if not has_stock_filter and getattr(data, 'limit', None):
-                offset = data.offset - 1 if (data.offset and data.offset > 0) else 0
-                cursor = cursor.skip(offset * data.limit).limit(data.limit)
+            cursor = PROD_INV_COLLECTION.find(query).sort([("created_at", -1), ("id", 1), ("_id", 1)])
+
+            if not has_stock_filter:
+                total_count = await PROD_INV_COLLECTION.count_documents(query) if include_meta else 0
+                if getattr(data, 'limit', None):
+                    offset = data.offset - 1 if (data.offset and data.offset > 0) else 0
+                    cursor = cursor.skip(offset * data.limit).limit(data.limit)
                 data_res = await cursor.to_list(length=None)
                 for d in data_res:
                     d["_id"] = str(d["_id"])
                     _clean_doc(d)
-                return data_res
+                if not include_meta:
+                    return data_res
+                overall_stats = await cls.get_overall_stats_by_shop_id(data.shop_id)
+                return {
+                    "inventories": data_res,
+                    "total_count": total_count,
+                    "overall_stats": overall_stats,
+                }
 
             data_res = await cursor.to_list(length=None)
             filtered_res = []
@@ -493,16 +534,27 @@ class ProdInvReadDbRepo:
                 if cls.filter_product_item(d, data):
                     filtered_res.append(d)
 
+            total_count = len(filtered_res)
             if getattr(data, 'limit', None):
                 offset = data.offset - 1 if (data.offset and data.offset > 0) else 0
                 start = offset * data.limit
-                return filtered_res[start:start + data.limit]
+                items = filtered_res[start:start + data.limit]
+            else:
+                items = filtered_res
 
-            return filtered_res
+            if not include_meta:
+                return items
+
+            overall_stats = await cls.get_overall_stats_by_shop_id(data.shop_id)
+            return {
+                "inventories": items,
+                "total_count": total_count,
+                "overall_stats": overall_stats,
+            }
 
         except Exception as e:
             ic(f"Error in get_by_shop_id: {e}")
-            return []
+            return None if include_meta else []
 
     @classmethod
     async def get_by_id(

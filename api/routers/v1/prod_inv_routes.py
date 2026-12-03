@@ -49,7 +49,7 @@ router=APIRouter(
 
 PG_ASYNC_SESSION=Annotated[AsyncSession,Depends(get_pg_async_session)]
 
-from core.utils.user_info import get_current_user_id
+from core.utils.user_info import get_current_user_id, require_delete_product_permission
 
 @router.post('/check-name')
 async def check_product_name(data: CheckProductNameSchema, session: PG_ASYNC_SESSION):
@@ -174,21 +174,39 @@ class BulkDeleteRequest(BaseModel):
     shop_id: Optional[str] = None
 
 @router.post('/{shop_id}/bulk-delete')
-async def bulk_delete_by_shop(shop_id: str, data: BulkDeleteRequest, session: PG_ASYNC_SESSION, user_id: Optional[str] = Depends(get_current_user_id)):
+async def bulk_delete_by_shop(
+    shop_id: str,
+    data: BulkDeleteRequest,
+    session: PG_ASYNC_SESSION,
+    user_id: str = Depends(require_delete_product_permission),
+):
     return await HandleProdInvRequest(session=session).bulk_delete(shop_id=shop_id, ids=data.ids, executing_user_id=user_id)
 
 @router.delete('/{shop_id}/bulk')
-async def bulk_delete_by_shop_del(shop_id: str, data: BulkDeleteRequest, session: PG_ASYNC_SESSION, user_id: Optional[str] = Depends(get_current_user_id)):
+async def bulk_delete_by_shop_del(
+    shop_id: str,
+    data: BulkDeleteRequest,
+    session: PG_ASYNC_SESSION,
+    user_id: str = Depends(require_delete_product_permission),
+):
     return await HandleProdInvRequest(session=session).bulk_delete(shop_id=shop_id, ids=data.ids, executing_user_id=user_id)
 
 @router.post('/bulk-delete')
-async def bulk_delete_generic(data: BulkDeleteRequest, session: PG_ASYNC_SESSION, user_id: Optional[str] = Depends(get_current_user_id)):
+async def bulk_delete_generic(
+    data: BulkDeleteRequest,
+    session: PG_ASYNC_SESSION,
+    user_id: str = Depends(require_delete_product_permission),
+):
     if not data.shop_id:
         raise HTTPException(status_code=400, detail="shop_id is required")
     return await HandleProdInvRequest(session=session).bulk_delete(shop_id=data.shop_id, ids=data.ids, executing_user_id=user_id)
 
 @router.delete('/{shop_id}/{id}')
-async def delete(session:PG_ASYNC_SESSION,data:DeleteProductSchema=Depends(),user_id: Optional[str] = Depends(get_current_user_id)):
+async def delete(
+    session:PG_ASYNC_SESSION,
+    data:DeleteProductSchema=Depends(),
+    user_id: str = Depends(require_delete_product_permission),
+):
     return await HandleProdInvRequest(session=session).delete(data=data, executing_user_id=user_id)
 
 @router.get('')
