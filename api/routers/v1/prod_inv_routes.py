@@ -110,7 +110,15 @@ async def upload_images(request: Request, session:PG_ASYNC_SESSION,data:Annotate
         h_val = request.headers.get(h_name)
         if h_val:
             forward_headers[h_name] = h_val
-    urls=await upload_assets(files=files, forward_headers=forward_headers)
+    try:
+        urls=await upload_assets(files=files, forward_headers=forward_headers)
+    except TypeError:
+        urls=await upload_assets(files=files)
+    if isinstance(urls, dict) and urls.get("error"):
+        raise HTTPException(
+            status_code=500,
+            detail=urls["error"]
+        )
     if not isinstance(urls, list) or not urls:
         raise HTTPException(
             status_code=500,

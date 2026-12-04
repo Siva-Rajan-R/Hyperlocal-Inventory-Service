@@ -1,13 +1,14 @@
 import httpx
 from icecream import ic
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from fastapi import UploadFile
 import os
 from dotenv import load_dotenv
 load_dotenv()
 
 # BASE_URL = "http://127.0.0.1:8000/utilities"
-BASE_URL = f"{os.getenv("UTILITY_SERVICE_URL")}/utilities"
+_raw_utility_url = (os.getenv("UTILITY_SERVICE_URL") or "http://utility-service:8000").strip().rstrip("/")
+BASE_URL = _raw_utility_url if _raw_utility_url.endswith("/utilities") else f"{_raw_utility_url}/utilities"
 
 async def get_shop_category(shop_id: str, category_id: str) -> Dict[str, Any]:
     if not shop_id or not category_id:
@@ -59,37 +60,47 @@ async def get_ui_id(shop_id:str,entity_name:str="PRODUCT"):
 
 
 async def upload_assets(files:list[UploadFile], forward_headers: Optional[Dict[str, str]] = None):
-    try:
-        multipart_files = []
-
-        for file in files:
-            content = await file.read()
-
-            multipart_files.append(
+    multipart_files = []
+    for file in files:
+        content = await file.read()
+        multipart_files.append(
+            (
+                "files",
                 (
-                    "files",
-                    (
-                        file.filename,
-                        content,
-                        file.content_type,
-                    ),
-                )
+                    file.filename or "upload.bin",
+                    content,
+                    file.content_type or "application/octet-stream",
+                ),
             )
+        )
 
+    try:
         async with httpx.AsyncClient(timeout=90) as client:
             response = await client.post(
                 f"{BASE_URL}/upload/assets",
                 files=multipart_files,
                 headers=forward_headers or {},
             )
-        ic(response.text)
+        ic(response.status_code, response.text)
+        if response.status_code >= 400:
+            err_desc = response.text
+            try:
+                err_body = response.json()
+                detail = err_body.get("detail") if isinstance(err_body, dict) else None
+                if isinstance(detail, dict):
+                    err_desc = detail.get("description") or detail.get("msg") or str(detail)
+                elif isinstance(detail, str):
+                    err_desc = detail
+            except Exception:
+                pass
+            return {"error": f"Utility service returned HTTP {response.status_code} ({BASE_URL}/upload/assets): {err_desc}"}
         res_data = response.json()
         if isinstance(res_data, dict) and "data" in res_data:
             return res_data["data"]
         return res_data if isinstance(res_data, list) else []
     except Exception as e:
-        ic(f"Error uploading images: {e}")
-    return []
+        ic(f"Error uploading images to {BASE_URL}/upload/assets: {e}")
+        return {"error": f"Unable to reach Utility service ({BASE_URL}/upload/assets): {e}"}
 
 
 async def delete_assets(urls:list[str]):
