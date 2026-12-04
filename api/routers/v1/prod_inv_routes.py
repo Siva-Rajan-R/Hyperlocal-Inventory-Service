@@ -1,4 +1,4 @@
-from fastapi import APIRouter,Depends,Query,HTTPException,UploadFile,File,Form,Response
+from fastapi import APIRouter,Depends,Query,HTTPException,UploadFile,File,Form,Response,Request
 from schemas.v1.prod_inv_schemas.request_schemas import CreateProdInvSchema,UpdateProdInvSchema,DeleteProdInvSchema,UpdateAllProdInvSchema
 from schemas.v1.inventory_schemas.request_schemas import ReserveInventorySchema,ReleaseInventorySchema,CommitInventorySchema,ReleaseItemInventorySchema
 from infras.primary_db.repos.inventory_repo import InventoryRepo
@@ -93,7 +93,7 @@ async def create_bulk_import(data:List[CreateProdInvSchema],session:PG_ASYNC_SES
 
 
 @router.post('/upload/images')
-async def upload_images(session:PG_ASYNC_SESSION,data:Annotated[UploadImagesSchema,Depends(UploadImagesSchema.as_form)],files:List[UploadFile]=File(...)):
+async def upload_images(request: Request, session:PG_ASYNC_SESSION,data:Annotated[UploadImagesSchema,Depends(UploadImagesSchema.as_form)],files:List[UploadFile]=File(...)):
     stmt_res=(await session.execute(
         select(Products)
         .where(Products.id==data.product_id,Products.shop_id==data.shop_id)
@@ -105,7 +105,12 @@ async def upload_images(session:PG_ASYNC_SESSION,data:Annotated[UploadImagesSche
             detail="Product not Found"
         )
     
-    urls=await upload_assets(files=files)
+    forward_headers = {}
+    for h_name in ("x-backend-base-url", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-prefix"):
+        h_val = request.headers.get(h_name)
+        if h_val:
+            forward_headers[h_name] = h_val
+    urls=await upload_assets(files=files, forward_headers=forward_headers)
     if not isinstance(urls, list) or not urls:
         raise HTTPException(
             status_code=500,
