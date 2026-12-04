@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from datetime import date
+from datetime import date, datetime
 from typing import Optional,List,Dict,Union
 from core.data_formats.enums.product_enums import ProductSerialnoStatusEnums
 from .custom_types import ProductBatchExpirationInfosType,ProductTypeInfosType
@@ -24,6 +24,9 @@ class CreateProductDbSchema(BaseModel):
     is_active:bool = False
     visible_online:bool = False
     additional_infos:Optional[dict]=None
+    out_of_stock_since:Optional[datetime]=None
+    auto_inactivated_at:Optional[datetime]=None
+    inactivated_reason:Optional[str]=None
 
 
 class UpdateProductDbSchema(BaseModel):
@@ -43,6 +46,9 @@ class UpdateProductDbSchema(BaseModel):
     gst:Optional[str]=None
     visible_online:Optional[bool]=None
     image_url:Optional[Union[List[str], str]]=None
+    out_of_stock_since:Optional[datetime]=None
+    auto_inactivated_at:Optional[datetime]=None
+    inactivated_reason:Optional[str]=None
 
 
 class DeleteProductDbSchema(BaseModel):

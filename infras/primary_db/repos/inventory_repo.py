@@ -576,6 +576,8 @@ class InventoryRepo:
             prev_serialno_infos+=serialno_infos
             reservation.serialno_infos=prev_serialno_infos
 
+        from core.utils.stock_out_tracker import sync_products_stock_out_state
+        await sync_products_stock_out_state(session=self.session, product_ids=[product_id])
         await ProdInvReadDbRepo.add_updatereaddb(session=self.session,shop_id=shop_id,product_ids=[product_id])
         await self.session.commit()
         
@@ -624,6 +626,8 @@ class InventoryRepo:
             res.status = "RELEASED"
         
         if product_ids and shop_id:
+            from core.utils.stock_out_tracker import sync_products_stock_out_state
+            await sync_products_stock_out_state(session=self.session, product_ids=product_ids)
             await ProdInvReadDbRepo.add_updatereaddb(session=self.session,shop_id=shop_id,product_ids=product_ids)
             
         return True
@@ -669,7 +673,9 @@ class InventoryRepo:
         if stock_record:
             stock_record.reserved_stocks = max(0, (stock_record.reserved_stocks or 0) - reservation.qty)
             stock_record.available_stocks = stock_record.physical_stocks - stock_record.reserved_stocks
-            
+
+            from core.utils.stock_out_tracker import sync_products_stock_out_state
+            await sync_products_stock_out_state(session=self.session, product_ids=[reservation.product_id])
             await ProdInvReadDbRepo.add_updatereaddb(session=self.session,shop_id=reservation.shop_id,product_ids=[reservation.product_id])
             
         reservation.status = "RELEASED"
@@ -752,6 +758,8 @@ class InventoryRepo:
         
         await self.session.flush()
         if product_ids and shop_id:
+            from core.utils.stock_out_tracker import sync_products_stock_out_state
+            await sync_products_stock_out_state(session=self.session, product_ids=product_ids)
             await ProdInvReadDbRepo.add_updatereaddb(session=self.session,shop_id=shop_id,product_ids=product_ids)
 
         if data.record_stock and stock_adj_mov_data:

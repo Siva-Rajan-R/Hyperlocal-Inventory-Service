@@ -30,7 +30,8 @@ class ProductRepo:
             Products.id,Products.name,Products.category_id,Products.ui_id,Products.shop_id,
             Products.unit_id,Products.description,Products.type_infos,Products.is_active,Products.gst,
             Products.have_tracking,Products.created_at,Products.updated_at,Products.additional_infos,
-            Products.visible_online,Products.image_url,Products.brand,Products.sku,Products.barcode
+            Products.visible_online,Products.image_url,Products.brand,Products.sku,Products.barcode,
+            Products.out_of_stock_since,Products.auto_inactivated_at,Products.inactivated_reason
         )
         self.variant_cols = (
             ProductVariants.id,
@@ -120,7 +121,7 @@ class ProductRepo:
                 Products
             )
             .values(
-                **data.model_dump(mode="json")
+                **data.model_dump()
             )
             .returning(*self.product_cols)
         )
@@ -158,7 +159,13 @@ class ProductRepo:
     async def update_bulk_product(self,data:List[UpdateProductDbSchema]):
         if not data:
             return True
-        final_data=[d.model_dump(mode="json",exclude_none=True,exclude_unset=True) for d in data]
+        final_data = []
+        for d in data:
+            row = d.model_dump(exclude_none=True, exclude_unset=True)
+            for nullable_field in ("out_of_stock_since", "auto_inactivated_at", "inactivated_reason"):
+                if nullable_field in d.model_fields_set and getattr(d, nullable_field) is None:
+                    row[nullable_field] = None
+            final_data.append(row)
         res=(
             await self.session.run_sync(
                 lambda session:session.bulk_update_mappings(
@@ -304,6 +311,17 @@ class ProductRepo:
             "have_tracking": product.have_tracking,
             "created_at": product.created_at,
             "updated_at": product.updated_at,
+            "out_of_stock_since": (
+                product.out_of_stock_since.isoformat()
+                if hasattr(product.out_of_stock_since, "isoformat")
+                else product.out_of_stock_since
+            ) if getattr(product, "out_of_stock_since", None) else None,
+            "auto_inactivated_at": (
+                product.auto_inactivated_at.isoformat()
+                if hasattr(product.auto_inactivated_at, "isoformat")
+                else product.auto_inactivated_at
+            ) if getattr(product, "auto_inactivated_at", None) else None,
+            "inactivated_reason": getattr(product, "inactivated_reason", None),
             "type_infos": product.type_infos,
             "gst": product.gst,
             "visible_online": product.visible_online,

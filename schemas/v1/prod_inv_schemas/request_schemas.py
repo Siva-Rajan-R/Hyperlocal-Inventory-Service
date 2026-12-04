@@ -175,6 +175,7 @@ class UpdateProdInvSchema(BaseModel):
     additional_details: Optional[Union[List[dict], dict]] = None
     return_policy: Optional[dict] = None
     visible_online: Optional[bool] = None
+    is_active: Optional[bool] = None
     gst: Optional[str] = None
     barcode: Optional[str] = None
     image_url: Optional[Union[List[str], str]] = None

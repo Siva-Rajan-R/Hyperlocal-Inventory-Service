@@ -142,23 +142,9 @@ class MessagingQueueProductInvService:
             product_ids = list(set([d.product_id for d in data if d.product_id]))
             
             if shop_id and product_ids:
-                from infras.primary_db.models.inventory_model import InventoryStocks
-                from infras.primary_db.models.product_model import Products
-                from sqlalchemy import select, func, update
+                from core.utils.stock_out_tracker import sync_products_stock_out_state
 
-                for p_id in product_ids:
-                    stmt_sum = select(func.coalesce(func.sum(InventoryStocks.available_stocks), 0)).where(
-                        InventoryStocks.shop_id == shop_id,
-                        InventoryStocks.product_id == p_id
-                    )
-                    total_avail = (await session.execute(stmt_sum)).scalar() or 0
-                    is_active_val = total_avail > 0
-                    await session.execute(
-                        update(Products)
-                        .where(Products.id == p_id, Products.shop_id == shop_id)
-                        .values(is_active=is_active_val)
-                    )
-
+                await sync_products_stock_out_state(session=session, product_ids=product_ids)
                 await session.commit()
 
                 try:

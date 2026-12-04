@@ -35,6 +35,8 @@ from helpers.sku_generator import (
 from ..services.customfield_service import CustomFieldsService
 from schemas.v1.request_schemas.customfield_schema import CreateCustomFieldSchema,UpdateCustomFieldSchema,UpdateCustomFieldValueSchema,CreateCustomFieldValueSchema,BulkCreateCustomFieldValuesSchema,GetvaluesByProductId
 from core.utils.similarity_check import find_similar_name
+from core.utils.stock_out_tracker import sync_products_stock_out_state
+from datetime import datetime, timezone
 
 def _build_bulk_import_notification_payload(
     results: List[dict],
@@ -659,6 +661,7 @@ class ProductInventoryService:
                 barcode=product_barcode,
                 brand=data.brand or None,
                 additional_infos=cf_data,
+                out_of_stock_since=datetime.now(timezone.utc) if (have_tracking and is_active and not has_stock) else None,
                 **data.model_dump(exclude=["is_initial_stock","stocks","variant_types","variant_infos","storage_location","buy_price","sell_price","sku","barcode","online_sell_price","online_reorder_point","brand","custom_fields","additional_infos","is_active","return_policy","mrp","discount_percent","discount_type","discount_amount","offer_valid_until","batches","batch_infos","serial_numbers","serialno_infos"])
             )
 
@@ -1219,6 +1222,7 @@ class ProductInventoryService:
                         "gst": item.gst or "0%",
                         "image_url": getattr(item, 'image_url', None) or [],
                         "visible_online": getattr(item, 'visible_online', False) or False,
+                        "out_of_stock_since": datetime.now(timezone.utc) if (have_tracking and is_active and not has_stock) else None,
                     }
                     products_to_add.append(Products(**prod_dict))
 
@@ -1721,6 +1725,24 @@ class ProductInventoryService:
 
             if v_types or (data.custom_fields and isinstance(data.custom_fields, dict)) or (data.additional_infos and isinstance(data.additional_infos, dict)) or getattr(data, "additional_details", None) is not None or ret_pol is not None or data.mrp is not None or data.discount_percent is not None or getattr(data, "discount_type", None) is not None or getattr(data, "discount_amount", None) is not None or data.offer_valid_until is not None or data.sell_price is not None or data.buy_price is not None:
                 update_fields["additional_infos"] = existing_cf
+
+            if "is_active" in update_fields:
+                if update_fields["is_active"] is True:
+                    # Manual reactivation starts a fresh 90-day grace window if tracked & out of stock
+                    avail_stmt = select(func.coalesce(func.sum(InventoryStocks.available_stocks), 0.0)).where(
+                        InventoryStocks.product_id == data.id
+                    )
+                    total_avail = float((await self.session.execute(avail_stmt)).scalar() or 0.0)
+                    eff_tracking = update_fields.get("have_tracking", prod_get_res.get("have_tracking", True))
+                    update_fields["auto_inactivated_at"] = None
+                    update_fields["inactivated_reason"] = None
+                    update_fields["out_of_stock_since"] = (
+                        datetime.now(timezone.utc) if (eff_tracking and total_avail <= 0) else None
+                    )
+                else:
+                    update_fields["out_of_stock_since"] = None
+                    update_fields["auto_inactivated_at"] = None
+                    update_fields["inactivated_reason"] = "MANUAL"
 
             if update_fields:
                 product_toadd = UpdateProductDbSchema(
@@ -2552,6 +2574,18 @@ class ProductInventoryService:
         await inv_repo_obj.update_bulk_storage_location(data=stl_toupdate)
 
         await prod_repo_obj.update_bulk_product(data=gst_toupdate)
+
+        touched_inv_product_ids = set()
+        if data.create:
+            for item in data.create:
+                if getattr(item, "product_id", None):
+                    touched_inv_product_ids.add(item.product_id)
+        if data.update:
+            for item in data.update:
+                if getattr(item, "product_id", None):
+                    touched_inv_product_ids.add(item.product_id)
+        if touched_inv_product_ids:
+            await sync_products_stock_out_state(session=self.session, product_ids=list(touched_inv_product_ids))
         
         shop_id = None
         if data.create:
@@ -3241,25 +3275,7 @@ class ProductInventoryService:
                 await inv_repo_obj.create_bulk_stocks(data=stock_toadd)
 
             if stock_toupdate:
-                res_stocks = await inv_repo_obj.update_bulk_stocks(data=stock_toupdate)
-                
-                # Safe mapping for zero-stock status changes without list mutation bugs
-                zero_stock_product_ids = {stock['product_id'] for stock in res_stocks if stock.get('available_stocks') == 0}
-                
-                final_product_updates = []
-                for p_update in product_toupdate:
-                    if p_update.id in zero_stock_product_ids:
-                        final_product_updates.append(
-                            UpdateProductDbSchema(
-                                id=p_update.id,
-                                shop_id=p_update.shop_id,
-                                gst=p_update.gst,
-                                is_active=False
-                            )
-                        )
-                    else:
-                        final_product_updates.append(p_update)
-                product_toupdate = final_product_updates
+                await inv_repo_obj.update_bulk_stocks(data=stock_toupdate)
 
             if stl_toadd:
                 await inv_repo_obj.create_bulk_storage_location(data=stl_toadd)
@@ -3278,6 +3294,10 @@ class ProductInventoryService:
 
             if product_toupdate:
                 await prod_repo_obj.update_bulk_product(data=product_toupdate)
+
+            # Never deactivate immediately when stock hits 0; track out_of_stock_since (90-day policy)
+            # and reactivate + clear timer if stock increased above 0.
+            await sync_products_stock_out_state(session=self.session, product_ids=product_tocheck)
 
             # FINAL COMPILATION & VIEW WRITE SYNCS
             # Flush all pending changes (including deletions) to the DB first so

@@ -25,6 +25,9 @@ async def init_inventory_pg_db():
             await conn.execute(text("ALTER TABLE product_custom_fields ADD COLUMN IF NOT EXISTS category_id VARCHAR;"))
             await conn.execute(text("ALTER TABLE product_custom_fields ADD COLUMN IF NOT EXISTS options JSONB;"))
             await conn.execute(text("ALTER TABLE product_custom_fields ADD COLUMN IF NOT EXISTS default_value VARCHAR;"))
+            await conn.execute(text("ALTER TABLE products ADD COLUMN IF NOT EXISTS out_of_stock_since TIMESTAMP WITH TIME ZONE;"))
+            await conn.execute(text("ALTER TABLE products ADD COLUMN IF NOT EXISTS auto_inactivated_at TIMESTAMP WITH TIME ZONE;"))
+            await conn.execute(text("ALTER TABLE products ADD COLUMN IF NOT EXISTS inactivated_reason VARCHAR;"))
 
         ic("...Databse initialized successfully...")
     except Exception as e:

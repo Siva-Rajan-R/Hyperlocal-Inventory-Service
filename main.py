@@ -13,6 +13,7 @@ from messaging.worker import worker
 from infras.read_db.main import DB,INVENTORY_COLLECTION
 from infras.caching.main import redis_client,check_redis_health
 from background_jobs.cleanup_reservations import cleanup_expired_reservations
+from background_jobs.inactivate_out_of_stock import inactivate_stale_out_of_stock_loop
 from infras.read_db.repos.prod_inv_repo import ProdInvReadDbRepo
 load_dotenv()
 
@@ -30,6 +31,7 @@ async def inventory_service_lifespan(app:FastAPI):
         # asyncio.create_task(cleanup_expired_reservations())
         app.state.worker_task = asyncio.create_task(worker())
         app.state.cleanup_task = asyncio.create_task(cleanup_expired_reservations())
+        app.state.out_of_stock_task = asyncio.create_task(inactivate_stale_out_of_stock_loop())
         yield
 
     except Exception as e:
@@ -43,6 +45,9 @@ async def inventory_service_lifespan(app:FastAPI):
         if hasattr(app.state, "cleanup_task") and app.state.cleanup_task:
             app.state.cleanup_task.cancel()
             tasks.append(app.state.cleanup_task)
+        if hasattr(app.state, "out_of_stock_task") and app.state.out_of_stock_task:
+            app.state.out_of_stock_task.cancel()
+            tasks.append(app.state.out_of_stock_task)
 
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)

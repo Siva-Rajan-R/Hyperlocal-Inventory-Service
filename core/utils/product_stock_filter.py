@@ -1,4 +1,24 @@
-from typing import Any, Tuple
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional, Tuple
+
+
+def _parse_utc_datetime(val: Any) -> Optional[datetime]:
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val if val.tzinfo is not None else val.replace(tzinfo=timezone.utc)
+    if isinstance(val, str):
+        raw = val.strip()
+        if not raw:
+            return None
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(raw)
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+    return None
 
 def is_truthy(val: Any) -> bool:
     if val is None:
@@ -309,12 +329,14 @@ def has_stock_filter(data: Any) -> bool:
 def compute_overall_stock_stats(docs: Any) -> dict:
     """
     Computes overall stock KPI counts across active, tracked products.
-    Returns {"total": int, "available": int, "low": int, "out_of_stock": int}.
+    Returns {"total": int, "available": int, "low": int, "out_of_stock": int, "expiring_soon_out_of_stock": int}.
     """
     total = 0
     available = 0
     low = 0
     out_of_stock = 0
+    expiring_soon_out_of_stock = 0
+    expiring_cutoff = datetime.now(timezone.utc) - timedelta(days=75)
     for doc in docs:
         total += 1
         _, _, _, has_out_of_stock, has_low_stock, has_in_stock = compute_product_stock_details(doc)
@@ -324,10 +346,19 @@ def compute_overall_stock_stats(docs: Any) -> dict:
             low += 1
         if has_out_of_stock:
             out_of_stock += 1
+        oos_dt = _parse_utc_datetime(doc.get("out_of_stock_since"))
+        if (
+            doc.get("is_active", True) is True
+            and doc.get("have_tracking", True) is not False
+            and oos_dt is not None
+            and oos_dt <= expiring_cutoff
+        ):
+            expiring_soon_out_of_stock += 1
     return {
         "total": total,
         "available": available,
         "low": low,
         "out_of_stock": out_of_stock,
+        "expiring_soon_out_of_stock": expiring_soon_out_of_stock,
     }
 

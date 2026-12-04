@@ -476,7 +476,9 @@ class ProdInvReadDbRepo:
         """Compute stock KPI stats across all active, tracked products of a shop."""
         stats_projection = {
             "_id": 0,
+            "is_active": 1,
             "have_tracking": 1,
+            "out_of_stock_since": 1,
             "type_infos": 1,
             "reorder_point": 1,
             "reorder_point_infos": 1,
